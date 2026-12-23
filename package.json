@@ -24,6 +24,7 @@
     "oxlint": "^1.98.0",
     "playwright": "^1.66.1",
     "typescript": "~7.1.2",
-    "vite": "^8.4.5"
+    "vite": "^8.4.5",
+    "wait-on": "^9.5.1"
   }
 }
