@@ -1,8 +1,10 @@
 import type { LayerVisibility } from "../map/MapView2D";
 import { FUTURE_REMOVED_TREE_IDS, type PropertyStateMode } from "../../data/propertyState";
 
+export type LayerTreeVariant = "desktop-drawer" | "mobile-sheet";
+
 interface Props {
-  open: boolean;
+  variant: LayerTreeVariant;
   visibility: LayerVisibility;
   onVisibility: (patch: Partial<LayerVisibility>) => void;
   propertyStateMode: PropertyStateMode;
@@ -13,6 +15,10 @@ interface Props {
   treeIds: string[];
   onFocusTree: (id: string) => void;
   annotationCount: number;
+  proposedHouse: boolean;
+  onProposedHouse: (v: boolean) => void;
+  hasUnsavedAnnotations?: boolean;
+  onClose?: () => void;
 }
 
 const TOGGLE_ROWS: [keyof LayerVisibility, string][] = [
@@ -32,7 +38,7 @@ const TOGGLE_ROWS: [keyof LayerVisibility, string][] = [
 ];
 
 export function LayerTree({
-  open,
+  variant,
   visibility,
   onVisibility,
   propertyStateMode,
@@ -43,8 +49,11 @@ export function LayerTree({
   treeIds,
   onFocusTree,
   annotationCount,
+  proposedHouse,
+  onProposedHouse,
+  hasUnsavedAnnotations,
+  onClose,
 }: Props) {
-  if (!open) return null;
   const q = treeSearch.trim().toUpperCase();
   const filteredTrees = treeIds.filter((id) => {
     if (q && !id.toUpperCase().includes(q)) return false;
@@ -54,65 +63,90 @@ export function LayerTree({
     return true;
   });
 
+  const rootClass = variant === "mobile-sheet" ? "mobile-sheet panel-layers" : "drawer drawer-left layers-drawer";
+
   return (
-    <aside className="drawer drawer-left glass" aria-label="Layers">
-      <h2>Layers</h2>
-      <section>
-        <h3>Base &amp; terrain</h3>
-        {TOGGLE_ROWS.slice(0, 3).map(([k, label]) => (
-          <label key={k} className="row-check">
-            <input type="checkbox" checked={visibility[k] !== false} onChange={(e) => onVisibility({ [k]: e.target.checked })} />
-            <span>{label}</span>
-          </label>
-        ))}
-      </section>
-      <section>
-        <h3>Structures</h3>
-        {TOGGLE_ROWS.slice(3, 10).map(([k, label]) => {
-          if (k === "pole" && propertyStateMode === "future") return null;
-          if ((k === "polebarn" || k === "pumphouse" || k === "buffer6" || k === "buffer20") && propertyStateMode === "current")
-            return null;
-          return (
+    <aside className={`glass ${rootClass}`} data-hud="layers" aria-label="Layers">
+      {variant === "mobile-sheet" ? (
+        <header className="sheet-header">
+          <div className="grabber" aria-hidden />
+          <div className="sheet-header-row">
+            <h2>
+              Orchard Heights
+              {hasUnsavedAnnotations ? <span className="dot" title="Unsaved annotations" /> : null}
+            </h2>
+            <button type="button" className="icon-btn close-btn" onClick={onClose} aria-label="Close">
+              ×
+            </button>
+          </div>
+        </header>
+      ) : (
+        <h2>Layers</h2>
+      )}
+      <div className="sheet-body">
+        <section>
+          <h3>Base &amp; terrain</h3>
+          {TOGGLE_ROWS.slice(0, 3).map(([k, label]) => (
             <label key={k} className="row-check">
               <input type="checkbox" checked={visibility[k] !== false} onChange={(e) => onVisibility({ [k]: e.target.checked })} />
               <span>{label}</span>
             </label>
-          );
-        })}
-      </section>
-      <section>
-        <h3>
-          Trees <span className="mono">({treeIds.length})</span>
-        </h3>
-        <div className="seg tiny">
-          {(["all", "kept", "removed"] as const).map((f) => (
-            <button key={f} type="button" className={treeFilter === f ? "active" : ""} onClick={() => onTreeFilter(f)}>
-              {f}
-            </button>
           ))}
-        </div>
-        <input className="search" placeholder="T-043…" value={treeSearch} onChange={(e) => onTreeSearch(e.target.value)} />
-        <ul className="tree-list">
-          {filteredTrees.slice(0, 80).map((id) => (
-            <li key={id}>
-              <button type="button" className="linkish mono" onClick={() => onFocusTree(id)}>
-                {id}
+        </section>
+        <section>
+          <h3>Structures</h3>
+          {TOGGLE_ROWS.slice(3, 10).map(([k, label]) => {
+            if (k === "pole" && propertyStateMode === "future") return null;
+            if ((k === "polebarn" || k === "pumphouse" || k === "buffer6" || k === "buffer20") && propertyStateMode === "current")
+              return null;
+            return (
+              <label key={k} className="row-check">
+                <input type="checkbox" checked={visibility[k] !== false} onChange={(e) => onVisibility({ [k]: e.target.checked })} />
+                <span>{label}</span>
+              </label>
+            );
+          })}
+          {propertyStateMode !== "current" ? (
+            <label className="row-check">
+              <input type="checkbox" checked={proposedHouse} onChange={(e) => onProposedHouse(e.target.checked)} />
+              <span>Proposed house (3D)</span>
+            </label>
+          ) : null}
+        </section>
+        <section>
+          <h3>
+            Trees <span className="mono">({treeIds.length})</span>
+          </h3>
+          <div className="seg tiny">
+            {(["all", "kept", "removed"] as const).map((f) => (
+              <button key={f} type="button" className={treeFilter === f ? "active" : ""} onClick={() => onTreeFilter(f)}>
+                {f}
               </button>
-            </li>
-          ))}
-        </ul>
-      </section>
-      <section>
-        <h3>My annotations ({annotationCount})</h3>
-        <label className="row-check">
-          <input
-            type="checkbox"
-            checked={visibility.annotations !== false}
-            onChange={(e) => onVisibility({ annotations: e.target.checked })}
-          />
-          <span>Show sketches</span>
-        </label>
-      </section>
+            ))}
+          </div>
+          <input className="search" placeholder="T-043…" value={treeSearch} onChange={(e) => onTreeSearch(e.target.value)} />
+          <ul className="tree-list">
+            {filteredTrees.slice(0, 80).map((id) => (
+              <li key={id}>
+                <button type="button" className="linkish mono" onClick={() => onFocusTree(id)}>
+                  {id}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+        <section>
+          <h3>My annotations ({annotationCount})</h3>
+          <label className="row-check">
+            <input
+              type="checkbox"
+              checked={visibility.annotations !== false}
+              onChange={(e) => onVisibility({ annotations: e.target.checked })}
+            />
+            <span>Show sketches</span>
+          </label>
+        </section>
+      </div>
     </aside>
   );
 }
