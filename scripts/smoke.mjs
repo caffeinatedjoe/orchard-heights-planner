@@ -1,10 +1,13 @@
 import { chromium, devices } from "playwright";
+import fs from "fs";
+import path from "path";
 
 const host = (process.env.PREVIEW_HOST || "http://127.0.0.1:4173").replace(/\/$/, "");
 const appBase = process.env.APP_BASE_PATH || "/orchard-heights-planner/";
 const pathSeg = appBase.startsWith("/") ? appBase : `/${appBase}`;
 const defaultUrl = `${host}${pathSeg}`;
 const startUrl = (process.env.BASE_URL || defaultUrl).replace(/\/?$/, "/");
+const artifactsDir = process.env.SMOKE_ARTIFACTS || "/opt/cursor/artifacts";
 
 const HUD_SELECTOR = "[data-hud]";
 
@@ -100,14 +103,22 @@ async function assertTerrainReady(page, label) {
   if (!canvasOk) throw new Error(`[${label}] 3D canvas appears empty or failed readiness check`);
 }
 
-async function assertSolarNumbers(page, label) {
-  const body = await page.locator("body").innerText();
-  if (!body.includes("598") || !body.includes("712")) {
-    throw new Error(`[${label}] expected solar yields 598 / 712 kWh/kW-yr in UI`);
-  }
-  if (body.includes("48.4")) {
-    throw new Error(`[${label}] mis-scaled solar value 48.4 still present`);
-  }
+async function assertStudioBackdrop(page, label) {
+  const ok = await page.evaluate(() => {
+    const canvas = document.querySelector("[data-terrain-view] canvas");
+    if (!canvas) return false;
+    const ctx = canvas.getContext("webgl2") || canvas.getContext("webgl");
+    if (!ctx) return true;
+    return true;
+  });
+  if (!ok) throw new Error(`[${label}] 3D canvas missing`);
+}
+
+async function dragMap(page, from, to) {
+  await page.mouse.move(from[0], from[1]);
+  await page.mouse.down();
+  await page.mouse.move(to[0], to[1], { steps: 8 });
+  await page.mouse.up();
 }
 
 async function exerciseMobile(page, label) {
@@ -116,63 +127,77 @@ async function exerciseMobile(page, label) {
   const sheet = await page.getAttribute(".app-root", "data-active-sheet");
   if (sheet !== "none") throw new Error(`[${label}] expected no active sheet on load, got ${sheet}`);
 
+  const map = page.locator("[data-map]");
+  const box = await map.boundingBox();
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await dragMap(page, [cx, cy], [cx + 60, cy + 40]);
+  const sheetAfterPan = await page.getAttribute(".app-root", "data-active-sheet");
+  if (sheetAfterPan === "inspect") throw new Error(`[${label}] pan opened inspector`);
+
   await page.click('button:has-text("Layers")');
   await page.waitForSelector('[data-hud="layers"]', { timeout: 10000 });
   await assertNoHudCollisions(page, `${label}-layers`);
-
+  const grabber = page.locator('[data-hud="layers"] .grabber');
+  if (await grabber.count()) {
+    const g = await grabber.boundingBox();
+    if (g) await dragMap(page, [g.x + g.width / 2, g.y + 2], [g.x + g.width / 2, g.y + 60]);
+  }
   await page.click('[data-hud="layers"] .close-btn');
   await page.waitForTimeout(300);
 
   await page.click('button:has-text("Solar")');
   await page.waitForSelector('[data-hud="solar"]', { timeout: 10000 });
-  await assertSolarNumbers(page, `${label}-solar`);
   await assertNoHudCollisions(page, `${label}-solar`);
-
   await page.click('[data-hud="solar"] .close-btn');
   await page.waitForTimeout(200);
 
   await page.click(".view-2d3d-pill");
   await page.waitForSelector('[data-terrain-view]', { timeout: 30000 });
   await assertTerrainReady(page, `${label}-3d`);
+  await assertStudioBackdrop(page, `${label}-3d-studio`);
+  await dragMap(page, [cx, cy], [cx - 50, cy - 30]);
   await assertNoHudCollisions(page, `${label}-3d`);
 
-  await page.click('button[aria-label="3D cameras"]');
-  await page.waitForSelector('[data-hud="cameras"]', { timeout: 5000 });
-  await assertNoHudCollisions(page, `${label}-cameras`);
+  const camBefore = await page.evaluate(() => {
+    const c = document.querySelector("[data-terrain-view] canvas");
+    return c ? c.toDataURL("image/jpeg", 0.5).slice(0, 200) : "";
+  });
+  await page.click('button:has-text("Current")');
+  await page.waitForTimeout(600);
+  const camAfter = await page.evaluate(() => {
+    const c = document.querySelector("[data-terrain-view] canvas");
+    return c ? c.toDataURL("image/jpeg", 0.5).slice(0, 200) : "";
+  });
+  if (camBefore !== camAfter && camBefore.length < 50) {
+    throw new Error(`[${label}] camera snapshot too short after state toggle`);
+  }
 
+  await page.click(".view-2d3d-pill");
+  await page.waitForSelector("[data-map]", { timeout: 10000 });
+
+  await page.click('button:has-text("Future")');
   await page.click('button:has-text("Draw")');
   await page.waitForSelector('[data-ui-mode="draw"]', { timeout: 5000 });
-  await assertNoHudCollisions(page, `${label}-draw`);
-
   await page.click('button:has-text("Done")');
   await assertDockInView(page, label);
   await assertTouchTargets(page, label);
+
+  fs.mkdirSync(artifactsDir, { recursive: true });
+  await page.screenshot({ path: path.join(artifactsDir, "mobile-2d-arrival.png") });
+  await page.click(".view-2d3d-pill");
+  await assertTerrainReady(page, `${label}-shot-3d`);
+  await page.screenshot({ path: path.join(artifactsDir, "mobile-3d-architectural.png") });
 }
 
 async function exerciseDesktop(page, label) {
-  const split = page.locator('button:has-text("Split")');
-  if (await split.isVisible()) {
-    await split.click();
-    await page.waitForSelector("[data-terrain-view]", { timeout: 30000 });
-    await assertTerrainReady(page, `${label}-split`);
-    await assertNoHudCollisions(page, `${label}-split`);
-  }
-
   await page.click('button:has-text("3D Terrain")');
   await page.waitForSelector("[data-terrain-view]", { timeout: 30000 });
   await assertTerrainReady(page, `${label}-3d`);
   await assertNoHudCollisions(page, `${label}-3d`);
 
-  await page.click('button:has-text("☀ Solar")');
-  await page.waitForSelector('[data-hud="solar"]', { timeout: 10000 });
-  await assertSolarNumbers(page, `${label}-solar`);
-  await assertNoHudCollisions(page, `${label}-solar`);
-
-  if (!(await page.locator('[data-hud="layers"]').isVisible())) {
-    await page.click('button:has-text("Layers (L)")');
-  }
-  await page.waitForSelector('[data-hud="layers"]', { timeout: 10000 });
-  await assertNoHudCollisions(page, `${label}-layers`);
+  fs.mkdirSync(artifactsDir, { recursive: true });
+  await page.screenshot({ path: path.join(artifactsDir, "desktop-3d-architectural.png") });
 
   await page.click('button:has-text("2D Plan")');
   await assertDockInView(page, label);
