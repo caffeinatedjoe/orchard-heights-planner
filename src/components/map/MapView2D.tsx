@@ -36,7 +36,12 @@ import {
   type PenAnchor,
   type XY,
 } from "../../lib/bezier";
-import { MAP_ARRIVAL_VIEW, mapToSvgX, mapToSvgY, svgToMapX, svgToMapY } from "../../lib/mapCoords";
+import {
+  HEIGHT_2D_FT,
+  MAP_ARRIVAL_VIEW,
+  mapToSvgY,
+  worldGroupTransform,
+} from "../../lib/coordFrame";
 
 export type MapTool = "pen" | "pin" | "select" | "hand" | "measure" | "edit-shape";
 
@@ -191,6 +196,7 @@ export function MapView2D({
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
+  const worldGroupRef = useRef<SVGGElement>(null);
   const pointers = useRef(new Map<number, XY>());
   const penDrag = useRef<PenDrag | null>(null);
   const editDrag = useRef<EditDrag | null>(null);
@@ -207,6 +213,7 @@ export function MapView2D({
   const swipeDrag = useRef(false);
 
   const sy = useCallback((y: number) => mapToSvgY(y), []);
+  const worldTransform = worldGroupTransform();
   const k = view.k;
   const px = (n: number) => n / k;
 
@@ -282,18 +289,18 @@ export function MapView2D({
     return true;
   };
 
-  const toSvg = (clientX: number, clientY: number): XY => {
+  const clientToMap = useCallback((clientX: number, clientY: number): XY => {
     const svg = svgRef.current;
-    if (!svg) return [0, 0];
-    const r = svg.getBoundingClientRect();
-    const v = viewRef.current;
-    return [v.cx + ((clientX - r.left - r.width / 2) / r.width) * (size.w / v.k), v.cy + ((clientY - r.top - r.height / 2) / r.height) * (size.h / v.k)];
-  };
-
-  const toMap = (clientX: number, clientY: number): XY => {
-    const p = toSvg(clientX, clientY);
-    return [svgToMapX(p[0]), svgToMapY(p[1])];
-  };
+    const world = worldGroupRef.current;
+    if (!svg || !world) return [0, 0];
+    const pt = svg.createSVGPoint();
+    pt.x = clientX;
+    pt.y = clientY;
+    const ctm = world.getScreenCTM();
+    if (!ctm) return [0, 0];
+    const local = pt.matrixTransform(ctm.inverse());
+    return [local.x, HEIGHT_2D_FT - local.y];
+  }, []);
 
   const setViewNow = (v: View) => setView(v);
 
@@ -382,7 +389,7 @@ export function MapView2D({
       editDrag.current = { kind: "pinch", d0: Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]), k0: viewRef.current.k, moved: true };
       return;
     }
-    const m = toMap(ev.clientX, ev.clientY);
+    const m = clientToMap(ev.clientX, ev.clientY);
     if (tool === "edit-shape" && editVertices?.length && onEditVerticesChange) {
       const vi = hitEditVertex(m);
       if (vi >= 0) {
@@ -460,7 +467,7 @@ export function MapView2D({
 
   const onMove = (ev: ReactPointerEvent<SVGSVGElement>) => {
     if (pointers.current.has(ev.pointerId)) pointers.current.set(ev.pointerId, [ev.clientX, ev.clientY]);
-    const m = toMap(ev.clientX, ev.clientY);
+    const m = clientToMap(ev.clientX, ev.clientY);
     setCursor(m);
     const ed = editDrag.current;
     if (ed?.kind === "pinch") {
@@ -882,108 +889,102 @@ export function MapView2D({
         onContextMenu={(e) => e.preventDefault()}
         onPointerLeave={() => setCursor(null)}
       >
-        {aerialOn ? (
-          <image
-            href={aerialHref}
-            x={0}
-            y={0}
-            width={W_FT}
-            height={H_FT}
-            preserveAspectRatio="none"
-            transform={`matrix(-1,0,0,-1,${W_FT},${H_FT})`}
-          />
-        ) : null}
+        <g ref={worldGroupRef} data-world-group transform={worldTransform}>
+          {aerialOn ? (
+            <image href={aerialHref} x={0} y={0} width={W_FT} height={H_FT} preserveAspectRatio="none" />
+          ) : null}
 
-        {mode === "compare" && swipeCompare ? (
-          <>
-            <g opacity={0.92}>{mapBody(currentFeatures, "current")}</g>
-            <defs>
-              <clipPath id={clipId} clipPathUnits="userSpaceOnUse">
-                <rect x={0} y={0} width={(W_FT * swipePct) / 100} height={H_FT} />
-              </clipPath>
-            </defs>
-            <g clipPath={`url(#${clipId})`}>{mapBody(futureFeatures, "future")}</g>
-          </>
-        ) : mode === "compare" ? (
-          <>
-            <g opacity={0.85}>{mapBody(currentFeatures, "current")}</g>
-            <g>{mapBody(futureFeatures, "future")}</g>
-          </>
-        ) : (
-          mapBody(baseFeatures, "normal")
-        )}
+          {mode === "compare" && swipeCompare ? (
+            <>
+              <g opacity={0.92}>{mapBody(currentFeatures, "current")}</g>
+              <defs>
+                <clipPath id={clipId} clipPathUnits="userSpaceOnUse">
+                  <rect x={0} y={0} width={(W_FT * swipePct) / 100} height={H_FT} />
+                </clipPath>
+              </defs>
+              <g clipPath={`url(#${clipId})`}>{mapBody(futureFeatures, "future")}</g>
+            </>
+          ) : mode === "compare" ? (
+            <>
+              <g opacity={0.85}>{mapBody(currentFeatures, "current")}</g>
+              <g>{mapBody(futureFeatures, "future")}</g>
+            </>
+          ) : (
+            mapBody(baseFeatures, "normal")
+          )}
 
-        {tool === "pen" && draft.length ? (
-          <path data-draft d={draftPath} fill="none" stroke={PALETTE[shapes.length % PALETTE.length]} strokeWidth={px(2.2)} pointerEvents="none" />
-        ) : null}
+          {tool === "pen" && draft.length ? (
+            <path data-draft d={draftPath} fill="none" stroke={PALETTE[shapes.length % PALETTE.length]} strokeWidth={px(2.2)} pointerEvents="none" />
+          ) : null}
 
-        {tool === "measure" && measurePts.map((p, i) => (
-          <circle key={i} cx={p[0]} cy={sy(p[1])} r={px(4)} fill="#1e90ff" stroke="#fff" strokeWidth={px(1.5)} pointerEvents="none" />
-        ))}
-        {measureDist != null && measurePts.length === 2 ? (
-          <text
-            x={(measurePts[0][0] + measurePts[1][0]) / 2}
-            y={sy((measurePts[0][1] + measurePts[1][1]) / 2) - px(8)}
-            fontSize={px(14)}
-            fontWeight={700}
-            fill="#fff"
-            stroke="#000"
-            strokeWidth={px(3)}
-            paintOrder="stroke"
-            pointerEvents="none"
-          >
-            {Math.round(measureDist)} ft
-          </text>
-        ) : null}
-
-        {sel && selected && !selected.pin && tool === "select" ? (
-          <path d={pathD(selected, sy)} fill="none" stroke="#fff" strokeOpacity={0.8} strokeWidth={px(1)} strokeDasharray={`${px(3)} ${px(3)}`} pointerEvents="none" />
-        ) : null}
-
-        {editVertices?.length ? (
-          <g data-edit-shape>
-            <polyline
-              points={editVertices.map((p) => `${mapToSvgX(p[0])},${mapToSvgY(p[1])}`).join(" ")}
-              fill="none"
-              stroke="#e8a54b"
+          {tool === "measure" && measurePts.map((p, i) => (
+            <circle key={i} cx={p[0]} cy={sy(p[1])} r={px(4)} fill="#1e90ff" stroke="#fff" strokeWidth={px(1.5)} pointerEvents="none" />
+          ))}
+          {measureDist != null && measurePts.length === 2 ? (
+            <text
+              x={(measurePts[0][0] + measurePts[1][0]) / 2}
+              y={sy((measurePts[0][1] + measurePts[1][1]) / 2) - px(8)}
+              fontSize={px(14)}
+              fontWeight={700}
+              fill="#fff"
+              stroke="#000"
               strokeWidth={px(3)}
-              strokeLinejoin="round"
+              paintOrder="stroke"
               pointerEvents="none"
-            />
-            {editVerticesClosed ? (
-              <line
-                x1={mapToSvgX(editVertices[editVertices.length - 1][0])}
-                y1={mapToSvgY(editVertices[editVertices.length - 1][1])}
-                x2={mapToSvgX(editVertices[0][0])}
-                y2={mapToSvgY(editVertices[0][1])}
+            >
+              {Math.round(measureDist)} ft
+            </text>
+          ) : null}
+
+          {sel && selected && !selected.pin && tool === "select" ? (
+            <path d={pathD(selected, sy)} fill="none" stroke="#fff" strokeOpacity={0.8} strokeWidth={px(1)} strokeDasharray={`${px(3)} ${px(3)}`} pointerEvents="none" />
+          ) : null}
+
+          {editVertices?.length ? (
+            <g data-edit-shape>
+              <polyline
+                points={editVertices.map((p) => `${p[0]},${sy(p[1])}`).join(" ")}
+                fill="none"
                 stroke="#e8a54b"
                 strokeWidth={px(3)}
+                strokeLinejoin="round"
                 pointerEvents="none"
               />
-            ) : null}
-            {editVertices.map((p, i) => (
-              <circle
-                key={i}
-                cx={mapToSvgX(p[0])}
-                cy={mapToSvgY(p[1])}
-                r={px(12)}
-                fill="#e8a54b"
-                fillOpacity={0.35}
-                stroke="#fff"
-                strokeWidth={px(2)}
-                pointerEvents="none"
-              />
-            ))}
-          </g>
-        ) : null}
+              {editVerticesClosed ? (
+                <line
+                  x1={editVertices[editVertices.length - 1][0]}
+                  y1={sy(editVertices[editVertices.length - 1][1])}
+                  x2={editVertices[0][0]}
+                  y2={sy(editVertices[0][1])}
+                  stroke="#e8a54b"
+                  strokeWidth={px(3)}
+                  pointerEvents="none"
+                />
+              ) : null}
+              {editVertices.map((p, i) => (
+                <circle
+                  key={i}
+                  cx={p[0]}
+                  cy={sy(p[1])}
+                  r={px(12)}
+                  fill="#e8a54b"
+                  fillOpacity={0.35}
+                  stroke="#fff"
+                  strokeWidth={px(2)}
+                  pointerEvents="none"
+                />
+              ))}
+            </g>
+          ) : null}
 
-        {draft.length >= 2 ? (
-          <text x={8} y={16} fontSize={12} fill="#ccc" pointerEvents="none">
-            {draft.length > 2 && draft[draft.length - 1]
-              ? `${Math.round(measureShape({ anchors: draft, closed: draft.length > 2 }).perim)} ft`
-              : ""}
-          </text>
-        ) : null}
+          {draft.length >= 2 ? (
+            <text x={8} y={16} fontSize={12} fill="#ccc" pointerEvents="none">
+              {draft.length > 2 && draft[draft.length - 1]
+                ? `${Math.round(measureShape({ anchors: draft, closed: draft.length > 2 }).perim)} ft`
+                : ""}
+            </text>
+          ) : null}
+        </g>
       </svg>
 
       {mode === "compare" && swipeCompare ? (

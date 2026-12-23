@@ -11,7 +11,7 @@ function triKey(ax: number, ay: number, az: number, bx: number, by: number, bz: 
   return pts.map((p) => p.join(",")).join("|");
 }
 
-/** Build mesh from flat triangles (9 floats per tri), with optional dedup and winding fix. */
+/** Build mesh from flat triangles (9 floats per tri: map x,y,elev per vertex). */
 export function meshFromFlat(
   coords: number[],
   color: THREE.ColorRepresentation,
@@ -20,40 +20,33 @@ export function meshFromFlat(
     opacity?: number;
     doubleSide?: boolean;
     dedupe?: boolean;
-    reverseWinding?: boolean;
     polygonOffset?: boolean;
     liftZ?: number;
     depthWrite?: boolean;
   } = {},
 ): THREE.Mesh {
-  const {
-    opacity = 1,
-    doubleSide = false,
-    dedupe = false,
-    reverseWinding = true,
-    polygonOffset = false,
-    liftZ = 0,
-    depthWrite = true,
-  } = options;
+  const { opacity = 1, doubleSide = false, dedupe = false, polygonOffset = false, liftZ = 0, depthWrite = true } = options;
 
   const seen = dedupe ? new Set<string>() : null;
   const pos: number[] = [];
   const norm: number[] = [];
+  const va = new THREE.Vector3();
+  const vb = new THREE.Vector3();
+  const vc = new THREE.Vector3();
+  const ab = new THREE.Vector3();
+  const ac = new THREE.Vector3();
+  const n = new THREE.Vector3();
 
   for (let i = 0; i < coords.length; i += 9) {
-    let ax = coords[i];
-    let ay = coords[i + 1];
-    let az = coords[i + 2] + liftZ;
-    let bx = coords[i + 3];
-    let by = coords[i + 4];
-    let bz = coords[i + 5] + liftZ;
-    let cx = coords[i + 6];
-    let cy = coords[i + 7];
-    let cz = coords[i + 8] + liftZ;
-
-    if (reverseWinding) {
-      [bx, by, bz, cx, cy, cz] = [cx, cy, cz, bx, by, bz];
-    }
+    const ax = coords[i];
+    const ay = coords[i + 1];
+    const az = coords[i + 2] + liftZ;
+    const bx = coords[i + 3];
+    const by = coords[i + 4];
+    const bz = coords[i + 5] + liftZ;
+    const cx = coords[i + 6];
+    const cy = coords[i + 7];
+    const cz = coords[i + 8] + liftZ;
 
     if (seen) {
       const key = triKey(ax, ay, az, bx, by, bz, cx, cy, cz);
@@ -61,28 +54,19 @@ export function meshFromFlat(
       seen.add(key);
     }
 
-    const e1x = bx - ax;
-    const e1y = by - ay;
-    const e1z = bz - az;
-    const e2x = cx - ax;
-    const e2y = cy - ay;
-    const e2z = cz - az;
-    const nx = e1y * e2z - e1z * e2y;
-    const ny = e1z * e2x - e1x * e2z;
-    const nz = e1x * e2y - e1y * e2x;
-    const len = Math.hypot(nx, ny, nz) || 1;
-    const nnx = nx / len;
-    const nny = ny / len;
-    const nnz = nz / len;
+    const tA = feetToThree(ax, ay, az, exag);
+    const tB = feetToThree(bx, by, bz, exag);
+    const tC = feetToThree(cx, cy, cz, exag);
+    va.set(tA[0], tA[1], tA[2]);
+    vb.set(tB[0], tB[1], tB[2]);
+    vc.set(tC[0], tC[1], tC[2]);
+    ab.subVectors(vb, va);
+    ac.subVectors(vc, va);
+    n.crossVectors(ab, ac).normalize();
 
-    for (const [x, y, z] of [
-      [ax, ay, az],
-      [bx, by, bz],
-      [cx, cy, cz],
-    ] as const) {
-      const t = feetToThree(x, y, z, exag);
-      pos.push(t[0], t[1], t[2]);
-      norm.push(nnx, nnz, nny);
+    for (const [tx, ty, tz] of [tA, tB, tC]) {
+      pos.push(tx, ty, tz);
+      norm.push(n.x, n.y, n.z);
     }
   }
 
@@ -114,7 +98,7 @@ export function inPolyFt(x: number, y: number, poly: [number, number][]): boolea
   return inside;
 }
 
-/** Extruded ribbon along a polyline (map feet). */
+/** Extruded ribbon along a polyline (3D terrain feet). */
 export function ribbonVerts(path: [number, number][], width: number, lift: number, elevAt: (x: number, y: number) => number): number[] {
   const out: number[] = [];
   for (let i = 0; i + 1 < path.length; i++) {

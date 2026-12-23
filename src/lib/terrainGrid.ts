@@ -58,7 +58,7 @@ function hexToRgb(hex: string): [number, number, number] {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-/** Map feet → Three.js (Y up, Z = map north). */
+/** Map feet → Three.js: +X East, +Y Up, −Z North (right-handed). */
 export function feetToThree(x: number, yMap: number, elevFt: number, exag: number): [number, number, number] {
-  return [x, (elevFt - TERRAIN_Z_BASE) * exag, yMap];
+  return [x, (elevFt - TERRAIN_Z_BASE) * exag, -yMap];
 }

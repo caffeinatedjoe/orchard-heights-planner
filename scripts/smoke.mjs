@@ -114,6 +114,40 @@ async function assertStudioBackdrop(page, label) {
   if (!ok) throw new Error(`[${label}] 3D canvas missing`);
 }
 
+async function assertCoord2D(page, label) {
+  const twoD = await page.evaluate(() => {
+    const img = document.querySelector("[data-world-group] image");
+    const world = document.querySelector("[data-world-group]");
+    if (!world) return { ok: false, reason: "missing world group" };
+    if (img?.getAttribute("transform")) return { ok: false, reason: "aerial image has separate transform" };
+    return { ok: true };
+  });
+  if (!twoD.ok) throw new Error(`[${label}] 2D coord: ${twoD.reason}`);
+}
+
+async function assertCoord3D(page, label) {
+  await page.waitForSelector("[data-terrain-view][data-terrain-mesh='ready']", { timeout: 30000 });
+  const threeD = await page.evaluate(() => {
+    const v = document.querySelector("[data-terrain-view]");
+    if (!v) return { ok: false, reason: "no terrain view" };
+    if (v.dataset.feetToThreeZSign !== "-1") return { ok: false, reason: "feetToThree z sign" };
+    const [spanX, spanY] = (v.dataset.terrainSpan || "").split(",").map(Number);
+    const bbox = (v.dataset.contourBbox || "").split(",").map(Number);
+    if (bbox.length !== 4 || !spanX || !spanY) return { ok: false, reason: "missing contour bbox metadata" };
+    const [minX, maxX, minZ, maxZ] = bbox;
+    const margin = 2;
+    if (minX < -margin || maxX > spanX + margin) return { ok: false, reason: `contour X outside ${minX}-${maxX}` };
+    if (minZ < -spanY - margin || maxZ > margin) return { ok: false, reason: `contour Z outside ${minZ}-${maxZ}` };
+    return { ok: true };
+  });
+  if (!threeD.ok) throw new Error(`[${label}] 3D coord: ${threeD.reason}`);
+}
+
+async function assertCoordFrame(page, label) {
+  await assertCoord2D(page, label);
+  await assertCoord3D(page, label);
+}
+
 async function dragMap(page, from, to) {
   await page.mouse.move(from[0], from[1]);
   await page.mouse.down();
@@ -183,21 +217,36 @@ async function exerciseMobile(page, label) {
   await assertDockInView(page, label);
   await assertTouchTargets(page, label);
 
+  await assertCoord2D(page, `${label}-coords-2d`);
   fs.mkdirSync(artifactsDir, { recursive: true });
-  await page.screenshot({ path: path.join(artifactsDir, "mobile-2d-arrival.png") });
+  await page.screenshot({ path: path.join(artifactsDir, "mobile-2d-aligned.png") });
+
   await page.click(".view-2d3d-pill");
   await assertTerrainReady(page, `${label}-shot-3d`);
-  await page.screenshot({ path: path.join(artifactsDir, "mobile-3d-architectural.png") });
+  await assertCoord3D(page, `${label}-coords-3d`);
+  await page.screenshot({ path: path.join(artifactsDir, "mobile-3d-aligned.png") });
 }
 
 async function exerciseDesktop(page, label) {
+  const split = page.locator('button:has-text("Split")');
+  if (await split.isVisible()) {
+    await split.click();
+    await page.waitForSelector("[data-terrain-view]", { timeout: 30000 });
+    await assertTerrainReady(page, `${label}-split`);
+    await assertCoord2D(page, `${label}-split-coords-2d`);
+    await assertCoord3D(page, `${label}-split-coords-3d`);
+    fs.mkdirSync(artifactsDir, { recursive: true });
+    await page.screenshot({ path: path.join(artifactsDir, "split-2d-3d-aligned.png") });
+  }
+
   await page.click('button:has-text("3D Terrain")');
   await page.waitForSelector("[data-terrain-view]", { timeout: 30000 });
   await assertTerrainReady(page, `${label}-3d`);
+  await assertCoord3D(page, `${label}-3d-coords`);
   await assertNoHudCollisions(page, `${label}-3d`);
 
   fs.mkdirSync(artifactsDir, { recursive: true });
-  await page.screenshot({ path: path.join(artifactsDir, "desktop-3d-architectural.png") });
+  await page.screenshot({ path: path.join(artifactsDir, "desktop-3d-aligned.png") });
 
   await page.click('button:has-text("2D Plan")');
   await assertDockInView(page, label);
