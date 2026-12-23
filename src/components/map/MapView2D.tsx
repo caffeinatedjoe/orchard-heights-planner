@@ -36,8 +36,9 @@ import {
   type PenAnchor,
   type XY,
 } from "../../lib/bezier";
+import { MAP_ARRIVAL_VIEW, mapToSvgX, mapToSvgY, svgToMapX, svgToMapY } from "../../lib/mapCoords";
 
-export type MapTool = "pen" | "pin" | "select" | "hand" | "measure";
+export type MapTool = "pen" | "pin" | "select" | "hand" | "measure" | "edit-shape";
 
 export type AnnotationState = "current" | "proposed";
 export type AnnotationStatus = "note" | "existing" | "remove" | "add";
@@ -91,6 +92,11 @@ export interface MapView2DProps {
   poleBarn?: boolean;
   aerialYear?: "2022" | "2024";
   ghostCurrentAnnotations?: boolean;
+  browseMode?: boolean;
+  editVertices?: XY[] | null;
+  editVerticesClosed?: boolean;
+  onEditVerticesChange?: (pts: XY[]) => void;
+  onDeselect?: () => void;
   className?: string;
   style?: CSSProperties;
 }
@@ -127,7 +133,8 @@ type EditDrag =
   | { kind: "shape"; id: string; start: XY; before: AnnotationShape[]; moved: boolean; sx: number; sy: number }
   | { kind: "pan"; sx: number; sy: number; cx: number; cy: number; moved: boolean }
   | { kind: "pinch"; d0: number; k0: number; moved: boolean }
-  | { kind: "click"; sx: number; sy: number; moved: boolean };
+  | { kind: "click"; id: string; sx: number; sy: number; moved: boolean; t0: number }
+  | { kind: "feat-vertex"; idx: number; start: XY; orig: XY; moved: boolean; sx: number; sy: number };
 
 function layerOn(vis: LayerVisibility, key: string, fallback = true): boolean {
   const v = vis[key as keyof LayerVisibility];
@@ -164,10 +171,15 @@ export function MapView2D({
   poleBarn = true,
   aerialYear = "2024",
   ghostCurrentAnnotations = true,
+  browseMode = false,
+  editVertices = null,
+  editVerticesClosed = true,
+  onEditVerticesChange,
+  onDeselect,
   className,
   style,
 }: MapView2DProps) {
-  const [view, setView] = useState<View>({ cx: 272, cy: H_FT - 665, k: 2 });
+  const [view, setView] = useState<View>(MAP_ARRIVAL_VIEW);
   const [size, setSize] = useState({ w: 800, h: 600 });
   const [draft, setDraft] = useState<PenAnchor[]>([]);
   const [cursor, setCursor] = useState<XY | null>(null);
@@ -194,7 +206,7 @@ export function MapView2D({
   const finishedAt = useRef({ t: 0, x: 0, y: 0 });
   const swipeDrag = useRef(false);
 
-  const sy = useCallback((y: number) => H_FT - y, []);
+  const sy = useCallback((y: number) => mapToSvgY(y), []);
   const k = view.k;
   const px = (n: number) => n / k;
 
@@ -280,7 +292,7 @@ export function MapView2D({
 
   const toMap = (clientX: number, clientY: number): XY => {
     const p = toSvg(clientX, clientY);
-    return [p[0], H_FT - p[1]];
+    return [svgToMapX(p[0]), svgToMapY(p[1])];
   };
 
   const setViewNow = (v: View) => setView(v);
@@ -347,6 +359,15 @@ export function MapView2D({
     return "";
   };
 
+  const hitEditVertex = (m: XY): number => {
+    if (!editVertices?.length) return -1;
+    const tol = pxTol(22);
+    for (let i = 0; i < editVertices.length; i++) {
+      if (Math.hypot(editVertices[i][0] - m[0], editVertices[i][1] - m[1]) < tol) return i;
+    }
+    return -1;
+  };
+
   const onDown = (ev: ReactPointerEvent<SVGSVGElement>) => {
     ev.preventDefault();
     try {
@@ -362,7 +383,14 @@ export function MapView2D({
       return;
     }
     const m = toMap(ev.clientX, ev.clientY);
-    const pan = tool === "hand" || spaceDown || ev.button === 1;
+    if (tool === "edit-shape" && editVertices?.length && onEditVerticesChange) {
+      const vi = hitEditVertex(m);
+      if (vi >= 0) {
+        editDrag.current = { kind: "feat-vertex", idx: vi, start: m, orig: [...editVertices[vi]] as XY, moved: false, sx: ev.clientX, sy: ev.clientY };
+        return;
+      }
+    }
+    const pan = tool === "hand" || spaceDown || ev.button === 1 || (browseMode && tool === "select");
     if (pan) {
       const v = viewRef.current;
       editDrag.current = { kind: "pan", sx: ev.clientX, sy: ev.clientY, cx: v.cx, cy: v.cy, moved: false };
@@ -426,14 +454,7 @@ export function MapView2D({
 
     if (tool === "select") {
       const id = hitShape(m) || hitFeatureAt(m);
-      if (id) {
-        setSel(id);
-        setAsel(-1);
-        editDrag.current = { kind: "click", sx: ev.clientX, sy: ev.clientY, moved: false };
-        return;
-      }
-      setSel(null);
-      editDrag.current = { kind: "click", sx: ev.clientX, sy: ev.clientY, moved: false };
+      editDrag.current = { kind: "click", id: id ?? "", sx: ev.clientX, sy: ev.clientY, moved: false, t0: performance.now() };
     }
   };
 
@@ -454,6 +475,15 @@ export function MapView2D({
       const mx = v.cx + (cx - r.left - r.width / 2) / v.k;
       const my = v.cy + (cy - r.top - r.height / 2) / v.k;
       setViewNow({ cx: mx + (v.cx - mx) * (v.k / kn), cy: my + (v.cy - my) * (v.k / kn), k: kn });
+      return;
+    }
+    if (ed?.kind === "feat-vertex" && onEditVerticesChange && editVertices) {
+      if (Math.hypot(ev.clientX - ed.sx, ev.clientY - ed.sy) > 3) ed.moved = true;
+      if (!ed.moved) return;
+      const dx = m[0] - ed.start[0];
+      const dy = m[1] - ed.start[1];
+      const next = editVertices.map((p, i) => (i === ed.idx ? ([r2(ed.orig[0] + dx), r2(ed.orig[1] + dy)] as XY) : p));
+      onEditVerticesChange(next);
       return;
     }
     if (ed?.kind === "pan") {
@@ -481,12 +511,46 @@ export function MapView2D({
   };
 
   const onUp = (ev: ReactPointerEvent<SVGSVGElement>) => {
+    const ed = editDrag.current;
     pointers.current.delete(ev.pointerId);
     if (penDrag.current?.kind === "close") finishDraft(true);
     penDrag.current = null;
     editDrag.current = null;
     if (ev.pointerId === 1) return;
+    if (!ed) return;
+    if (ed.kind === "pinch" || ed.kind === "pan") return;
+    if (ed.kind === "feat-vertex") return;
+    if (ed.kind === "click") {
+      const dt = performance.now() - ed.t0;
+      const dist = Math.hypot(ev.clientX - ed.sx, ev.clientY - ed.sy);
+      if (!ed.moved && dist < 8 && dt < 350) {
+        if (ed.id) {
+          setSel(ed.id);
+          setAsel(-1);
+        } else {
+          setSel(null);
+          onDeselect?.();
+        }
+      }
+    }
   };
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const v = viewRef.current;
+      const kn = Math.max(0.3, Math.min(40, v.k * Math.exp(-e.deltaY * 0.0012)));
+      const r = svgRef.current?.getBoundingClientRect();
+      if (!r) return;
+      const mx = v.cx + ((e.clientX - r.left - r.width / 2) / r.width) * (size.w / v.k);
+      const my = v.cy + ((e.clientY - r.top - r.height / 2) / r.height) * (size.h / v.k);
+      setViewNow({ cx: mx + (v.cx - mx) * (v.k / kn), cy: my + (v.cy - my) * (v.k / kn), k: kn });
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [size.w, size.h]);
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -568,8 +632,7 @@ export function MapView2D({
             stroke="#ffffff"
             strokeDasharray={`${px(4)} ${px(3)}`}
             strokeWidth={px(1.2)}
-            onClick={() => tool === "select" && setSel(f.id)}
-            style={{ cursor: tool === "select" ? "pointer" : undefined }}
+            style={{ cursor: browseMode && tool === "select" ? "grab" : tool === "select" ? "pointer" : undefined }}
           />
         );
       }
@@ -583,8 +646,7 @@ export function MapView2D({
             fillOpacity={0.55}
             stroke={isSel ? "#fff" : "#fff"}
             strokeWidth={px(isSel ? 2.4 : 1.8)}
-            onClick={() => tool === "select" && setSel(f.id)}
-            style={{ cursor: tool === "select" ? "pointer" : undefined }}
+            style={{ cursor: browseMode && tool === "select" ? "grab" : tool === "select" ? "pointer" : undefined }}
           />
         );
       }
@@ -597,8 +659,7 @@ export function MapView2D({
           fillOpacity={line ? 0 : fillOpacity}
           stroke={line ? (layerOn(show, "aerial", true) ? "#ff3b3b" : "#c00") : stroke}
           strokeWidth={px(line ? 2 : isSel ? 2.2 : 1.6)}
-          onClick={() => tool === "select" && setSel(f.id)}
-          style={{ cursor: tool === "select" ? "pointer" : undefined }}
+          style={{ cursor: browseMode && tool === "select" ? "grab" : tool === "select" ? "pointer" : undefined }}
         />
       );
     }
@@ -613,7 +674,7 @@ export function MapView2D({
       const fade = mode === "future" || tone === "future";
       if (fade && mode !== "compare") return null;
       return (
-        <g key={f.id} data-id={f.id} opacity={fade ? 0.5 : 1} onClick={() => tool === "select" && setSel(f.id)} style={{ cursor: tool === "select" ? "pointer" : undefined }}>
+        <g key={f.id} data-id={f.id} opacity={fade ? 0.5 : 1} style={{ cursor: browseMode && tool === "select" ? "grab" : tool === "select" ? "pointer" : undefined }}>
           <rect x={x - px(6)} y={y - px(6)} width={px(12)} height={px(12)} fill="#fff" stroke={SEMANTIC.removal} strokeWidth={px(2)} strokeDasharray={fade ? `${px(3)} ${px(2)}` : undefined} />
           {fade ? (
             <g stroke={SEMANTIC.removal} strokeWidth={px(2)}>
@@ -640,7 +701,7 @@ export function MapView2D({
     const tc = TREE_COLORS[f.type] ?? c;
     const isSel = f.id === sel;
     return (
-      <g key={f.id} data-id={f.id} onClick={() => tool === "select" && setSel(f.id)} style={{ cursor: tool === "select" ? "pointer" : undefined }}>
+      <g key={f.id} data-id={f.id} style={{ cursor: browseMode && tool === "select" ? "grab" : tool === "select" ? "pointer" : undefined }}>
         {layerOn(show, "crowns", false) && f.dia ? (
           <circle cx={x} cy={y} r={f.dia / 2} fill={tc} fillOpacity={0.12} stroke={tc} strokeWidth={px(1)} />
         ) : null}
@@ -821,7 +882,17 @@ export function MapView2D({
         onContextMenu={(e) => e.preventDefault()}
         onPointerLeave={() => setCursor(null)}
       >
-        {aerialOn ? <image href={aerialHref} x={0} y={0} width={W_FT} height={H_FT} preserveAspectRatio="none" /> : null}
+        {aerialOn ? (
+          <image
+            href={aerialHref}
+            x={0}
+            y={0}
+            width={W_FT}
+            height={H_FT}
+            preserveAspectRatio="none"
+            transform={`matrix(-1,0,0,-1,${W_FT},${H_FT})`}
+          />
+        ) : null}
 
         {mode === "compare" && swipeCompare ? (
           <>
@@ -867,6 +938,43 @@ export function MapView2D({
 
         {sel && selected && !selected.pin && tool === "select" ? (
           <path d={pathD(selected, sy)} fill="none" stroke="#fff" strokeOpacity={0.8} strokeWidth={px(1)} strokeDasharray={`${px(3)} ${px(3)}`} pointerEvents="none" />
+        ) : null}
+
+        {editVertices?.length ? (
+          <g data-edit-shape>
+            <polyline
+              points={editVertices.map((p) => `${mapToSvgX(p[0])},${mapToSvgY(p[1])}`).join(" ")}
+              fill="none"
+              stroke="#e8a54b"
+              strokeWidth={px(3)}
+              strokeLinejoin="round"
+              pointerEvents="none"
+            />
+            {editVerticesClosed ? (
+              <line
+                x1={mapToSvgX(editVertices[editVertices.length - 1][0])}
+                y1={mapToSvgY(editVertices[editVertices.length - 1][1])}
+                x2={mapToSvgX(editVertices[0][0])}
+                y2={mapToSvgY(editVertices[0][1])}
+                stroke="#e8a54b"
+                strokeWidth={px(3)}
+                pointerEvents="none"
+              />
+            ) : null}
+            {editVertices.map((p, i) => (
+              <circle
+                key={i}
+                cx={mapToSvgX(p[0])}
+                cy={mapToSvgY(p[1])}
+                r={px(12)}
+                fill="#e8a54b"
+                fillOpacity={0.35}
+                stroke="#fff"
+                strokeWidth={px(2)}
+                pointerEvents="none"
+              />
+            ))}
+          </g>
         ) : null}
 
         {draft.length >= 2 ? (

@@ -1,6 +1,6 @@
 :root {
   --mobile-bar-h: calc(60px + env(safe-area-inset-bottom));
-  --glass: rgba(22, 24, 23, 0.84);
+  --glass: rgba(24, 26, 25, 0.86);
 }
 
 .app-root {
@@ -32,7 +32,7 @@
 
 .glass {
   background: var(--glass);
-  backdrop-filter: blur(12px);
+  backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 12px;
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
@@ -135,12 +135,16 @@
   pointer-events: auto;
 }
 
-.mobile-sheet.panel-inspect {
-  max-height: 30dvh;
+.mobile-sheet.sheet-snap-peek {
+  max-height: 210px;
 }
 
-.mobile-sheet.panel-inspect.inspect-expanded {
-  max-height: 55dvh;
+.mobile-sheet.sheet-snap-half {
+  max-height: 52dvh;
+}
+
+.mobile-sheet.sheet-snap-full {
+  max-height: 82dvh;
 }
 
 .sheet-header {
@@ -633,6 +637,88 @@ button.danger {
 
 .tiny {
   font-size: 11px;
+}
+
+.compass-rose {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  color: #f4f3ef;
+}
+
+.compass-n {
+  position: absolute;
+  font-size: 10px;
+  font-weight: 700;
+  top: 4px;
+}
+
+.compass-arrow {
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 12px solid #e8a54b;
+}
+
+.edited-pill {
+  font-size: 10px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(232, 165, 75, 0.25);
+  color: #f0d4c4;
+}
+
+.subtitle {
+  margin: 2px 0 0;
+  font-size: 11px;
+  opacity: 0.65;
+}
+
+.sheet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+}
+
+.sheet-actions button {
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(0, 0, 0, 0.25);
+  color: inherit;
+  padding: 8px 14px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.sheet-actions button.active {
+  background: rgba(224, 109, 59, 0.35);
+}
+
+.quick-note textarea {
+  width: 100%;
+  font: inherit;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(0, 0, 0, 0.2);
+  color: inherit;
+  padding: 8px;
+  resize: vertical;
+}
+
+.redline-list {
+  font-size: 13px;
+  max-height: 40dvh;
+  overflow: auto;
 }
 
 @media (min-width: 769px) {

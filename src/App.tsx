@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MapView2D, type AnnotationShape, type LayerVisibility, type MapTool } from "./components/map/MapView2D";
-import { ContextInspector } from "./components/hud/ContextInspector";
+import { CompassRose } from "./components/hud/CompassRose";
+import { FeatureRedlineSheet, type SheetSnap } from "./components/hud/FeatureRedlineSheet";
 import { LayerTree } from "./components/hud/LayerTree";
 import {
   TerrainView3D,
@@ -9,9 +10,12 @@ import {
 } from "./components/terrain/TerrainView3D";
 import { BASE_FEATURES, type PropertyStateMode, type ViewLayout, isTreeFeature } from "./data/propertyState";
 import { loadSolarData, type SolarBundle } from "./data/solarData";
-import { useAnnotations } from "./hooks/useAnnotations";
 import { useMediaQuery } from "./hooks/useMediaQuery";
-import { buildAnnotationExport, copyAnnotationExport, downloadAnnotationExport, shareAnnotationExport } from "./lib/exportAnnotations";
+import { stateToContext, summarizeBatch, useRedlineBatch } from "./hooks/useRedlineBatch";
+import { sheetSnapClass, useSheetGesture } from "./hooks/useSheetGesture";
+import { MAP_ARRIVAL_FLIP } from "./lib/mapCoords";
+import { buildRedlineExport, shareRedlineExport } from "./lib/redlineExport";
+import type { XY } from "./lib/bezier";
 import "./App.css";
 
 const DEFAULT_LAYERS: LayerVisibility = {
@@ -32,14 +36,15 @@ const DEFAULT_LAYERS: LayerVisibility = {
 };
 
 const TOOL_HINTS: Record<MapTool, string> = {
-  select: "Click to select trees, structures, or sketches.",
-  pen: "Click to place anchors · Shift locks 45°/90° · Alt disables snap · double-click anchor toggles corner/curve.",
-  pin: "Click to drop a pin / note for assistant feedback.",
+  select: "Drag to pan · clean tap to select.",
+  pen: "Click to place anchors · double-click to close.",
+  pin: "Click to drop a pin / note.",
   hand: "Drag to pan · scroll or pinch to zoom.",
-  measure: "Click two points for distance (ft) and grade %.",
+  measure: "Click two points for distance (ft).",
+  "edit-shape": "Drag handles to reshape · drag map to pan.",
 };
 
-type UiMode = "browse" | "draw";
+type UiMode = "browse" | "draw" | "edit-shape";
 type ActiveSheet = null | "layers" | "solar" | "inspect" | "cameras" | "share";
 type RightDrawer = null | "solar" | "inspect";
 
@@ -67,7 +72,6 @@ export default function App() {
   const [solarActive, setSolarActive] = useState(false);
   const [solar, setSolar] = useState<SolarBundle | null>(null);
   const [shareMsg, setShareMsg] = useState("");
-  const [feedbackNote, setFeedbackNote] = useState("");
   const [helpOpen, setHelpOpen] = useState(false);
   const [treeFilter, setTreeFilter] = useState<"all" | "kept" | "removed">("all");
   const [treeSearch, setTreeSearch] = useState("");
@@ -79,11 +83,25 @@ export default function App() {
   const [uiMode, setUiMode] = useState<UiMode>("browse");
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
   const [rightDrawer, setRightDrawer] = useState<RightDrawer>(null);
-  const [inspectExpanded, setInspectExpanded] = useState(false);
   const [desktopShareOpen, setDesktopShareOpen] = useState(false);
+  const [inspectSnap, setInspectSnap] = useState<SheetSnap>("peek");
+  const [shareSnap, setShareSnap] = useState<SheetSnap>("half");
+  const [compassAz, setCompassAz] = useState(0);
 
   const terrainRef = useRef<TerrainView3DHandle>(null);
-  const { annotations, setAnnotations, hasUnsavedAnnotations, clearAnnotations, importAnnotationsJson } = useAnnotations();
+  const {
+    batch,
+    batchCount,
+    showResume,
+    continuePrevious,
+    clearAll,
+    setTreeDisposition,
+    upsertFeatureEdit,
+    removeFeatureEdit,
+    setAnnotations,
+  } = useRedlineBatch();
+  const annotations = batch.annotations;
+  const shareGesture = useSheetGesture(shareSnap, setShareSnap, { allowFull: true });
 
   const treeIds = useMemo(
     () => BASE_FEATURES.filter((f) => isTreeFeature(f) && f.layer === "trees").map((f) => f.id),
@@ -127,7 +145,13 @@ export default function App() {
   const onSelectId = useCallback(
     (id: string | null) => {
       setSelectedId(id);
-      if (!id || uiMode !== "browse") return;
+      if (uiMode !== "browse") return;
+      if (!id) {
+        setActiveSheet(null);
+        setRightDrawer(null);
+        return;
+      }
+      setInspectSnap("peek");
       if (isMobile) openSheet("inspect");
       else setRightDrawer("inspect");
     },
@@ -175,19 +199,53 @@ export default function App() {
     [isMobile, openSheet, uiMode],
   );
 
-  const exportTarget: "current" | "future" = propertyStateMode === "current" ? "current" : "future";
-
-  const exportDoc = useMemo(
-    () => buildAnnotationExport(annotations, exportTarget, feedbackNote),
-    [annotations, exportTarget, feedbackNote],
-  );
+  const redlineDoc = useMemo(() => buildRedlineExport(batch), [batch]);
 
   const onSharePrimary = async () => {
-    const result = await shareAnnotationExport(exportDoc);
-    if (result === "shared") setShareMsg("Shared via system sheet.");
-    else if (result === "clipboard") setShareMsg("Copied JSON to clipboard.");
-    else setShareMsg("Downloaded .json file.");
+    const result = await shareRedlineExport(redlineDoc);
+    if (result === "shared") setShareMsg("Shared feedback batch.");
+    else if (result === "clipboard") setShareMsg("Copied redlines to clipboard.");
+    else setShareMsg("Downloaded redlines .json.");
   };
+
+  const activeFeatureEdit = selectedId ? batch.featureEdits[selectedId] : null;
+  const editVertices = useMemo(() => {
+    if (uiMode !== "edit-shape" || !selectedId) return null;
+    const edit = batch.featureEdits[selectedId];
+    if (edit?.geometry?.length) return edit.geometry;
+    const feat = BASE_FEATURES.find((f) => f.id === selectedId);
+    if (feat?.geom === "poly") return feat.pts.map((p) => [p[0], p[1]] as XY);
+    return null;
+  }, [batch.featureEdits, selectedId, uiMode]);
+
+  const startEditShape = useCallback(() => {
+    if (!selectedId) return;
+    const feat = BASE_FEATURES.find((f) => f.id === selectedId);
+    if (!feat || feat.geom !== "poly") return;
+    const geometry = feat.pts.map((p) => [p[0], p[1]] as XY);
+    upsertFeatureEdit(selectedId, {
+      sourceFeatureId: selectedId,
+      stateContext: stateToContext(propertyStateMode),
+      layer: feat.layer,
+      geometry,
+      closed: true,
+    });
+    setUiMode("edit-shape");
+    setTool("edit-shape");
+    setActiveSheet(null);
+  }, [propertyStateMode, selectedId, upsertFeatureEdit]);
+
+  const commitEditVertices = useCallback(
+    (pts: XY[]) => {
+      if (!selectedId) return;
+      upsertFeatureEdit(selectedId, {
+        sourceFeatureId: selectedId,
+        stateContext: stateToContext(propertyStateMode),
+        geometry: pts,
+      });
+    },
+    [propertyStateMode, selectedId, upsertFeatureEdit],
+  );
 
   const selectedAnnotation = annotations.find((a) => a.id === selectedId) ?? null;
   const hasInspectContent = Boolean(selectedId && (selectedAnnotation || BASE_FEATURES.find((f) => f.id === selectedId)));
@@ -222,10 +280,13 @@ export default function App() {
 
   const resetView = () => {
     setSelectedId(null);
-    applyCamera("overview");
+    if (show3dPane) terrainRef.current?.resetArrivalCamera();
+    else applyCamera("overview");
     if (isMobile) closeSheet();
     else setRightDrawer(null);
   };
+
+  const compassBearing = show3dPane ? compassAz : MAP_ARRIVAL_FLIP ? Math.PI : 0;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -252,58 +313,31 @@ export default function App() {
 
   const sharePanel = (
     <div className="share-panel">
-      <p className="hint">
-        Feedback for assistant · target: <span className="mono">{exportTarget}</span>
-      </p>
-      <textarea
-        rows={2}
-        placeholder="Overall note (e.g. I moved dirt here—update current state)"
-        value={feedbackNote}
-        onChange={(e) => setFeedbackNote(e.target.value)}
-      />
+      <p className="hint">Redlines across Current and Future ({batchCount} items)</p>
+      <ul className="redline-list">
+        {Object.values(batch.featureEdits).map((e) => (
+          <li key={e.sourceFeatureId}>
+            <button type="button" className="linkish" onClick={() => onSelectId(e.sourceFeatureId)}>
+              {e.sourceFeatureId}
+            </button>
+            <span className="mono subtle"> · {e.stateContext}</span>
+          </li>
+        ))}
+        {batch.annotations.map((a) => (
+          <li key={a.id}>
+            {a.label || a.id}
+            <span className="mono subtle"> · {a.state}</span>
+          </li>
+        ))}
+      </ul>
       <div className="btn-row">
-        <button type="button" onClick={onSharePrimary}>
-          {typeof navigator.share === "function" ? "Share…" : "Copy JSON"}
+        <button type="button" className="primary" onClick={onSharePrimary}>
+          Share / Copy Feedback
         </button>
-        <button
-          type="button"
-          onClick={async () => {
-            await copyAnnotationExport(exportDoc);
-            setShareMsg("Copied.");
-          }}
-        >
-          Copy JSON
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            downloadAnnotationExport(exportDoc);
-            setShareMsg("Downloaded.");
-          }}
-        >
-          Download .json
+        <button type="button" className="ghost danger" onClick={clearAll}>
+          Clear All
         </button>
       </div>
-      <button
-        type="button"
-        className="ghost"
-        onClick={() => {
-          const t = prompt("Paste annotation JSON");
-          if (t) {
-            try {
-              importAnnotationsJson(t);
-              setShareMsg("Imported.");
-            } catch (err) {
-              setShareMsg(String(err));
-            }
-          }
-        }}
-      >
-        Import JSON
-      </button>
-      <button type="button" className="ghost danger" onClick={clearAnnotations}>
-        Clear all
-      </button>
       {shareMsg ? <p className="toast">{shareMsg}</p> : null}
     </div>
   );
@@ -324,9 +358,17 @@ export default function App() {
             solarActive={solarActive}
             annotations={annotations}
             onAnnotationsChange={pushHistory}
-            tool={uiMode === "draw" ? tool : "select"}
+            tool={uiMode === "edit-shape" ? "edit-shape" : uiMode === "draw" ? tool : "select"}
             proposedHouse={proposedHouse}
             poleBarn={layerVisibility.polebarn !== false}
+            browseMode={uiMode === "browse"}
+            editVertices={editVertices}
+            editVerticesClosed
+            onEditVerticesChange={commitEditVertices}
+            onDeselect={() => {
+              setSelectedId(null);
+              closeSheet();
+            }}
           />
         ) : null}
         {show3dPane ? (
@@ -338,6 +380,9 @@ export default function App() {
             cameraPreset={cameraPreset}
             solarActive={solarActive}
             proposedHouse={proposedHouse}
+            layerVisibility={layerVisibility}
+            onSelectId={onSelectId}
+            onCompassBearing={setCompassAz}
           />
         ) : null}
       </div>
@@ -410,43 +455,68 @@ export default function App() {
               annotationCount={annotations.length}
               proposedHouse={proposedHouse}
               onProposedHouse={setProposedHouse}
-              hasUnsavedAnnotations={hasUnsavedAnnotations}
+              hasUnsavedAnnotations={batchCount > 0}
               onClose={closeSheet}
             />
           ) : null}
 
           {activeSheet === "solar" && solarActive ? (
-            <ContextInspector
+            <FeatureRedlineSheet
               variant="mobile-sheet"
-              solarActive
-              solar={solar}
               selectedId={null}
               selectedAnnotation={null}
-              onFocusTree={focusTree}
+              featureEdit={null}
+              editShapeActive={false}
+              onStartEditShape={() => {}}
+              onStartMoveRotate={() => {}}
+              onNoteChange={() => {}}
+              onResetFeature={() => {}}
               onClose={closeSheet}
+              snap="half"
+              onSnap={() => {}}
+              solarActive
+              solar={solar}
             />
           ) : null}
 
           {activeSheet === "inspect" && hasInspectContent ? (
-            <ContextInspector
+            <FeatureRedlineSheet
               variant="mobile-sheet"
-              solarActive={false}
-              solar={solar}
               selectedId={selectedId}
               selectedAnnotation={selectedAnnotation}
+              featureEdit={activeFeatureEdit}
+              editShapeActive={uiMode === "edit-shape"}
+              treeOverride={selectedId ? batch.treeChanges[selectedId] : undefined}
+              onTreeDisposition={(d) => selectedId && setTreeDisposition(selectedId, d)}
+              onStartEditShape={startEditShape}
+              onStartMoveRotate={() => {}}
+              onNoteChange={(note) =>
+                selectedId &&
+                upsertFeatureEdit(selectedId, {
+                  sourceFeatureId: selectedId,
+                  stateContext: stateToContext(propertyStateMode),
+                  note,
+                })
+              }
+              onResetFeature={() => selectedId && removeFeatureEdit(selectedId)}
               onFocusTree={focusTree}
-              onClose={closeSheet}
-              inspectExpanded={inspectExpanded}
-              onToggleInspectExpanded={() => setInspectExpanded((v) => !v)}
+              onClose={() => {
+                closeSheet();
+                setSelectedId(null);
+              }}
+              snap={inspectSnap}
+              onSnap={setInspectSnap}
+              solarActive={false}
+              solar={solar}
             />
           ) : null}
 
           {activeSheet === "share" ? (
-            <aside className="glass mobile-sheet panel-share" data-hud="share">
-              <header className="sheet-header">
-                <div className="grabber" aria-hidden />
+            <aside className={`glass mobile-sheet panel-share ${sheetSnapClass(shareSnap)}`} data-hud="share">
+              <header className="sheet-header" {...shareGesture.headerProps}>
+                <div className="grabber" aria-hidden role="button" tabIndex={0} onClick={shareGesture.togglePeekHalf} />
                 <div className="sheet-header-row">
-                  <h2>Share</h2>
+                  <h2>Share{batchCount ? ` (${batchCount})` : ""}</h2>
                   <button type="button" className="icon-btn close-btn" onClick={closeSheet} aria-label="Close">
                     ×
                   </button>
@@ -488,7 +558,23 @@ export default function App() {
                   Draw
                 </button>
                 <button type="button" className="share-tab" onClick={() => setActiveSheet((s) => (s === "share" ? null : "share"))}>
-                  Share
+                  Share{batchCount ? ` (${batchCount})` : ""}
+                </button>
+              </>
+            ) : uiMode === "edit-shape" ? (
+              <>
+                <button type="button" onClick={undo} disabled={!history.length}>
+                  Undo
+                </button>
+                <button
+                  type="button"
+                  className="done-btn"
+                  onClick={() => {
+                    setUiMode("browse");
+                    setTool("select");
+                  }}
+                >
+                  Done
                 </button>
               </>
             ) : (
@@ -519,7 +605,7 @@ export default function App() {
             <div className="header-pill glass">
               <div className="title-row">
                 <h1>Orchard Heights</h1>
-                {hasUnsavedAnnotations ? <span className="dot" title="Annotations in local storage" /> : null}
+                {batchCount > 0 ? <span className="dot" title="Redlines saved" /> : null}
               </div>
               <button type="button" className="ghost" onClick={() => setLayersOpen((v) => !v)}>
                 Layers (L)
@@ -596,24 +682,53 @@ export default function App() {
           ) : null}
 
           {rightDrawer === "solar" && solarActive ? (
-            <ContextInspector
+            <FeatureRedlineSheet
               variant="desktop-drawer"
-              solarActive
-              solar={solar}
               selectedId={null}
               selectedAnnotation={null}
-              onFocusTree={focusTree}
+              featureEdit={null}
+              editShapeActive={false}
+              onStartEditShape={() => {}}
+              onStartMoveRotate={() => {}}
+              onNoteChange={() => {}}
+              onResetFeature={() => {}}
+              onClose={() => setRightDrawer(null)}
+              snap="half"
+              onSnap={() => {}}
+              solarActive
+              solar={solar}
             />
           ) : null}
 
           {rightDrawer === "inspect" && hasInspectContent ? (
-            <ContextInspector
+            <FeatureRedlineSheet
               variant="desktop-drawer"
-              solarActive={false}
-              solar={solar}
               selectedId={selectedId}
               selectedAnnotation={selectedAnnotation}
+              featureEdit={activeFeatureEdit}
+              editShapeActive={uiMode === "edit-shape"}
+              treeOverride={selectedId ? batch.treeChanges[selectedId] : undefined}
+              onTreeDisposition={(d) => selectedId && setTreeDisposition(selectedId, d)}
+              onStartEditShape={startEditShape}
+              onStartMoveRotate={() => {}}
+              onNoteChange={(note) =>
+                selectedId &&
+                upsertFeatureEdit(selectedId, {
+                  sourceFeatureId: selectedId,
+                  stateContext: stateToContext(propertyStateMode),
+                  note,
+                })
+              }
+              onResetFeature={() => selectedId && removeFeatureEdit(selectedId)}
               onFocusTree={focusTree}
+              onClose={() => {
+                setRightDrawer(null);
+                setSelectedId(null);
+              }}
+              snap={inspectSnap}
+              onSnap={setInspectSnap}
+              solarActive={false}
+              solar={solar}
             />
           ) : null}
 
@@ -654,6 +769,28 @@ export default function App() {
           </div>
         </>
       )}
+
+      <CompassRose
+        bearingRad={compassBearing}
+        onReset={resetView}
+        variant={isMobile ? "mobile" : "desktop"}
+        hidden={Boolean(isMobile && activeSheet && activeSheet !== "cameras")}
+      />
+
+      {showResume ? (
+        <dialog open className="modal glass resume-modal">
+          <h2>Continue previous annotations?</h2>
+          <p className="hint">{batchCount} saved edits ({summarizeBatch(batch)})</p>
+          <div className="btn-row">
+            <button type="button" className="primary" onClick={continuePrevious}>
+              Continue
+            </button>
+            <button type="button" className="ghost" onClick={clearAll}>
+              Start over
+            </button>
+          </div>
+        </dialog>
+      ) : null}
 
       {helpOpen ? (
         <dialog open className="modal glass">
