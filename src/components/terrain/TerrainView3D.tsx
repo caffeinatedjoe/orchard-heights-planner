@@ -43,6 +43,7 @@ export interface TerrainView3DProps {
   selectedId?: string | null;
   cameraPreset?: CameraPresetId;
   solarActive?: boolean;
+  proposedHouse?: boolean;
   exaggeration?: number;
   className?: string;
   style?: CSSProperties;
@@ -214,6 +215,7 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
     selectedId,
     cameraPreset = "overview",
     solarActive = false,
+    proposedHouse = true,
     exaggeration = EXAG_DEFAULT,
     className,
     style,
@@ -347,7 +349,7 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
         onshapeGroup.add(mesh);
       });
     };
-    const showProp = mode !== "current";
+    const showProp = mode !== "current" && proposedHouse;
     const showPole = mode === "current" || mode === "compare";
     const showPump = mode !== "current";
     addOnshape("prop", showProp, STRUCTURE_COLORS["pole barn"]);
@@ -408,7 +410,7 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
       scene.clear();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- rebuild scene when mode / solar changes
-  }, [grid, mode, solarActive, exaggeration]);
+  }, [grid, mode, solarActive, proposedHouse, exaggeration]);
 
   useEffect(() => {
     applyPreset(cameraPreset);

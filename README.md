@@ -1,2 +1,26 @@
-# orchard-heights-planner
-Orchard Heights spatial property planner — 2D/3D terrain, Current/Future states, solar layer, and annotation sharing
+# Orchard Heights Spatial Property Planner
+
+Unified Vite + React + TypeScript + Three.js workspace for Orchard Heights: **2D plan**, **3D LiDAR terrain**, **compare diff**, **ephemeral annotation feedback**, and **solar feasibility** layers.
+
+## Quick start
+
+```bash
+npm install
+npm run dev
+```
+
+```bash
+npm run build
+```
+
+## Canonical data
+
+- `src/data/propertyState.ts` / `propertyState.json` — state model (current vs future, removed trees, colors)
+- `src/data/raw/` — terrain mesh payload, 2D base features, contours, aerial, Onshape meshes (extracted from canvas prototypes)
+- `public/data/` — solar scenario JSON + GeoJSON layers
+- Re-extract from uploaded prototypes: `node scripts/extract-data.mjs`
+
+## Product notes
+
+- **Annotations** are assistant feedback only (localStorage + Share JSON). They do not mutate terrain.
+- **Share Annotations** uses Web Share with a `.json` file when available; otherwise copy or download.

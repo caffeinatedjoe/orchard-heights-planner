@@ -1,0 +1,151 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "taxlot": "7.3.18C TL 412",
+    "ORTaxlot": "2707.00S03.00W18C0--000000412",
+    "account": "272216",
+    "assessor_acres": 2.14,
+    "gis_polygon_acres": 2.133,
+    "source": "Polk County Assessor GIS (planning accuracy, not a survey)"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -123.10980998,
+       44.96102634
+      ],
+      [
+       -123.11000415,
+       44.96102985
+      ],
+      [
+       -123.11000522,
+       44.96061524
+      ],
+      [
+       -123.110458,
+       44.96061439
+      ],
+      [
+       -123.11046166,
+       44.96006757
+      ],
+      [
+       -123.11046249,
+       44.95979349
+      ],
+      [
+       -123.10936121,
+       44.95979228
+      ],
+      [
+       -123.109359,
+       44.96061429
+      ],
+      [
+       -123.1098105,
+       44.96061415
+      ],
+      [
+       -123.10980998,
+       44.96102634
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "taxlot": "7.3.18C TL 421",
+    "ORTaxlot": "2707.00S03.00W18C0--000000421",
+    "account": "268057",
+    "assessor_acres": 1.88,
+    "gis_polygon_acres": 1.863,
+    "source": "Polk County Assessor GIS (planning accuracy, not a survey)"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -123.10936121,
+       44.95979228
+      ],
+      [
+       -123.11046249,
+       44.95979349
+      ],
+      [
+       -123.11046268,
+       44.95927231
+      ],
+      [
+       -123.11046279,
+       44.95901239
+      ],
+      [
+       -123.10936932,
+       44.95901045
+      ],
+      [
+       -123.10936101,
+       44.95927109
+      ],
+      [
+       -123.10936121,
+       44.95979228
+      ]
+     ]
+    ]
+   }
+  },
+  {
+   "type": "Feature",
+   "properties": {
+    "taxlot": "7.3.18C TL 463",
+    "ORTaxlot": "2707.00S03.00W18C0--000000463",
+    "account": "500232",
+    "assessor_acres": 0.64,
+    "gis_polygon_acres": 0.649,
+    "source": "Polk County Assessor GIS (planning accuracy, not a survey)"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -123.10936932,
+       44.95901045
+      ],
+      [
+       -123.11046279,
+       44.95901239
+      ],
+      [
+       -123.11046289,
+       44.95875129
+      ],
+      [
+       -123.10931176,
+       44.95874985
+      ],
+      [
+       -123.10931523,
+       44.95901037
+      ],
+      [
+       -123.10936932,
+       44.95901045
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

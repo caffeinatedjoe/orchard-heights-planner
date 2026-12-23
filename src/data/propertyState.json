@@ -1,0 +1,17 @@
+{
+  "property": "Orchard Heights",
+  "epsg": "EPSG:6557",
+  "origin": { "x": 636638.208, "y": 1180185.042, "units": "feet" },
+  "extent_ft": { "width": 612, "height": 1140 },
+  "states": {
+    "current": {
+      "label": "Current State",
+      "description": "Existing house, driveway, utility pole, all 144 property trees"
+    },
+    "future": {
+      "label": "Future / Proposed State",
+      "description": "Pole barn, pump house, proposed house (3D), removed utility pole, cleared trees"
+    }
+  },
+  "futureRemovedTrees": ["T-025", "T-033", "T-037", "T-041", "T-042", "T-027", "T-030", "T-034"]
+}
