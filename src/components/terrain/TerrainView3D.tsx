@@ -276,9 +276,10 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
     controls.maxPolarAngle = Math.PI / 2 - 0.05;
     controlsRef.current = controls;
 
-    scene.add(new THREE.HemisphereLight(0xbfd4ff, 0x3d2818, 0.55));
-    const sun = new THREE.DirectionalLight(0xfff2dd, 1.1);
-    sun.position.set(-200, 400, 120);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.42));
+    scene.add(new THREE.HemisphereLight(0xbfd4ff, 0x5c4033, 0.62));
+    const sun = new THREE.DirectionalLight(0xfff2dd, 1.25);
+    sun.position.set(-280, 520, 180);
     scene.add(sun);
 
     const positions: number[] = [];
@@ -299,7 +300,8 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
     for (let r = 0; r < TERRAIN_H - 1; r++) {
       for (let c = 0; c < TERRAIN_W - 1; c++) {
         const a = r * TERRAIN_W + c;
-        indices.push(a, a + TERRAIN_W, a + TERRAIN_W + 1, a, a + TERRAIN_W + 1, a + 1);
+        // Winding aimed at +Y (visible from typical orbit cameras); DoubleSide is a safety net.
+        indices.push(a, a + 1, a + TERRAIN_W + 1, a, a + TERRAIN_W + 1, a + TERRAIN_W);
       }
     }
     const terrainGeo = new THREE.BufferGeometry();
@@ -307,12 +309,17 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
     terrainGeo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
     terrainGeo.setIndex(indices);
     terrainGeo.computeVertexNormals();
-    const terrain = new THREE.Mesh(
-      terrainGeo,
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.02 }),
-    );
+    terrainGeo.computeBoundingSphere();
+    const terrainMat = new THREE.MeshLambertMaterial({
+      vertexColors: true,
+      side: THREE.DoubleSide,
+    });
+    const terrain = new THREE.Mesh(terrainGeo, terrainMat);
+    terrain.name = "terrain-ground";
+    terrain.frustumCulled = false;
     terrain.receiveShadow = true;
     scene.add(terrain);
+    mount.dataset.terrainMesh = "ready";
 
     const bldGroup = new THREE.Group();
     BLDS.forEach((row, i) => {
