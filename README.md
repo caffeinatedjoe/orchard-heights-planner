@@ -9,8 +9,14 @@ npm install
 npm run dev
 ```
 
+For local dev at repo root (optional): `VITE_BASE_PATH=/ npm run dev`
+
+Production build targets GitHub Pages at `https://joecoffey.me/orchard-heights-planner/` (`base: /orchard-heights-planner/`).
+
 ```bash
 npm run build
+npm run preview
+npm run smoke
 ```
 
 ## Canonical data
