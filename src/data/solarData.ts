@@ -41,15 +41,17 @@ export interface SolarBundle {
   };
 }
 
+import { publicAssetUrl } from "../lib/assetUrl";
+
 let cache: Promise<SolarBundle> | null = null;
 
 export function loadSolarData(): Promise<SolarBundle> {
   if (!cache) {
     cache = (async () => {
       const [scenarios, poleRoof, field] = await Promise.all([
-        fetch("/data/solar_scenarios.json").then((r) => r.json()),
-        fetch("/data/pole_roof_results.json").then((r) => r.json()),
-        fetch("/data/results.json").then((r) => r.json()),
+        fetch(publicAssetUrl("data/solar_scenarios.json")).then((r) => r.json()),
+        fetch(publicAssetUrl("data/pole_roof_results.json")).then((r) => r.json()),
+        fetch(publicAssetUrl("data/results.json")).then((r) => r.json()),
       ]);
 
       const attrib = (poleRoof.attrib ?? []) as [string, number, string, string, string, string][];

@@ -18,6 +18,7 @@ jobs:
       - run: npx playwright install chromium --with-deps
       - run: npm run build
       - run: npm run preview -- --host 127.0.0.1 --port 4173 &
-      - run: npx wait-on http://127.0.0.1:4173 && npm run smoke
+      - name: Smoke tests (GitHub Pages subpath)
+        run: npx wait-on http://127.0.0.1:4173/orchard-heights-planner/ && npm run smoke
         env:
-          BASE_URL: http://127.0.0.1:4173
+          BASE_URL: http://127.0.0.1:4173/orchard-heights-planner/
