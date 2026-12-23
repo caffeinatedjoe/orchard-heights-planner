@@ -19,6 +19,7 @@ import {
   type PropertyStateMode,
 } from "../../data/propertyState";
 import { arrivalCam, camPosition, camTarget, type Cam } from "../../lib/camera3d";
+import { clipSegmentToTerrain } from "../../lib/coordFrame";
 import { inPolyFt, meshFromFlat, ribbonVerts } from "../../lib/mesh3d";
 import type { LayerVisibility } from "../map/MapView2D";
 import {
@@ -297,7 +298,7 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
     for (let r = 0; r < TERRAIN_H - 1; r++) {
       for (let c = 0; c < TERRAIN_W - 1; c++) {
         const a = r * TERRAIN_W + c;
-        indices.push(a, a + TERRAIN_W, a + TERRAIN_W + 1, a, a + TERRAIN_W + 1, a + 1);
+        indices.push(a, a + TERRAIN_W + 1, a + TERRAIN_W, a, a + 1, a + TERRAIN_W + 1);
       }
     }
     const terrainGeo = new THREE.BufferGeometry();
@@ -314,10 +315,9 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
     for (const c of CONTOURS) {
       const arr = c[2];
       for (let j = 0; j + 3 < arr.length; j += 2) {
-        const x0 = arr[j];
-        const y0 = arr[j + 1];
-        const x1 = arr[j + 2];
-        const y1 = arr[j + 3];
+        const clipped = clipSegmentToTerrain(arr[j], arr[j + 1], arr[j + 2], arr[j + 3]);
+        if (!clipped) continue;
+        const [[x0, y0], [x1, y1]] = clipped;
         const z0 = elevFn(x0, y0) + 0.35;
         const z1 = elevFn(x1, y1) + 0.35;
         const p0 = feetToThree(x0, y0, z0, exaggeration);
@@ -332,6 +332,19 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
       new THREE.LineBasicMaterial({ color: 0x2a1810, transparent: true, opacity: 0.6 }),
     );
     scene.add(contours);
+    if (contourPts.length >= 3) {
+      let cMinX = Infinity;
+      let cMaxX = -Infinity;
+      let cMinZ = Infinity;
+      let cMaxZ = -Infinity;
+      for (let i = 0; i < contourPts.length; i += 3) {
+        cMinX = Math.min(cMinX, contourPts[i]);
+        cMaxX = Math.max(cMaxX, contourPts[i]);
+        cMinZ = Math.min(cMinZ, contourPts[i + 2]);
+        cMaxZ = Math.max(cMaxZ, contourPts[i + 2]);
+      }
+      mount.dataset.contourBbox = [cMinX, cMaxX, cMinZ, cMaxZ].map((n) => n.toFixed(1)).join(",");
+    }
 
     const outline = TERRAIN_OUTLINE as [number, number][];
     const parcelVerts = ribbonVerts(outline, 3.8, 0.55, elevFn);
@@ -376,7 +389,6 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
       const color = rgb01(col);
       const mesh = meshFromFlat(verts, new THREE.Color(color[0], color[1], color[2]), exaggeration, {
         doubleSide: true,
-        reverseWinding: true,
         dedupe: i === 16 || i === 30,
       });
       mesh.userData.bldIndex = i;
@@ -395,7 +407,6 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
         const mesh = meshFromFlat(v as number[], color, exaggeration, {
           dedupe: true,
           doubleSide: true,
-          reverseWinding: true,
         });
         mesh.userData.layer = layer;
         mesh.userData.pickId = `${layer}-${idx}`;
@@ -417,6 +428,8 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
 
     resetArrival();
     mount.dataset.terrainMesh = "ready";
+    mount.dataset.terrainSpan = `${TERRAIN_SPAN_X},${TERRAIN_SPAN_Y}`;
+    mount.dataset.feetToThreeZSign = "-1";
 
     const tapPointer = (type: string) => (ev: PointerEvent) => {
       if (type === "down") {
@@ -453,7 +466,10 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
     const animate = () => {
       frame = requestAnimationFrame(animate);
       controls.update();
-      if (camRef.current && onCompassBearing) onCompassBearing(camRef.current.az);
+      if (onCompassBearing) {
+        const dir = new THREE.Vector3().subVectors(controls.target, camera.position);
+        onCompassBearing(Math.atan2(dir.x, -dir.z));
+      }
       renderer.render(scene, camera);
     };
     animate();

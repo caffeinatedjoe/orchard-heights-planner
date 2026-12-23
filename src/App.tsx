@@ -13,7 +13,7 @@ import { loadSolarData, type SolarBundle } from "./data/solarData";
 import { useMediaQuery } from "./hooks/useMediaQuery";
 import { stateToContext, summarizeBatch, useRedlineBatch } from "./hooks/useRedlineBatch";
 import { sheetSnapClass, useSheetGesture } from "./hooks/useSheetGesture";
-import { MAP_ARRIVAL_FLIP } from "./lib/mapCoords";
+import { MAP_ARRIVAL_FLIP } from "./lib/coordFrame";
 import { buildRedlineExport, shareRedlineExport } from "./lib/redlineExport";
 import type { XY } from "./lib/bezier";
 import "./App.css";

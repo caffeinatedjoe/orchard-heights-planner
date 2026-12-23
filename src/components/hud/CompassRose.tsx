@@ -9,7 +9,7 @@ interface Props {
 }
 
 export function CompassRose({ bearingRad, onReset, variant, hidden }: Props) {
-  const deg = (-bearingRad * 180) / Math.PI + 180;
+  const deg = (bearingRad * 180) / Math.PI;
   const style: CSSProperties =
     variant === "mobile"
       ? { bottom: 76, right: 12, position: "fixed", zIndex: 18 }
