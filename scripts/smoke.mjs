@@ -208,6 +208,93 @@ async function tree2dScreenPoint(page) {
   });
 }
 
+async function sheetHeaderPoint(page, hud) {
+  return page.evaluate((hudSel) => {
+    const header = document.querySelector(`[data-hud="${hudSel}"] .sheet-header`);
+    if (!header) return null;
+    const r = header.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + Math.min(r.height * 0.35, 28) };
+  }, hud);
+}
+
+async function sheetAsideHeight(page, hud) {
+  return page.evaluate((hudSel) => {
+    const el = document.querySelector(`[data-hud="${hudSel}"]`);
+    return el ? el.getBoundingClientRect().height : 0;
+  }, hud);
+}
+
+async function flushDomLayout(page) {
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+      }),
+  );
+}
+
+async function pointerOnSheetHeader(page, hud, events) {
+  await page.evaluate(
+    ({ hudSel, events: evs }) => {
+      const header = document.querySelector(`[data-hud="${hudSel}"] .sheet-header`);
+      if (!header) throw new Error(`missing sheet header for ${hudSel}`);
+      for (const ev of evs) {
+        header.dispatchEvent(
+          new PointerEvent(ev.type, {
+            bubbles: true,
+            cancelable: true,
+            clientX: ev.x,
+            clientY: ev.y,
+            pointerId: ev.pointerId ?? 1,
+            pointerType: ev.pointerType ?? "touch",
+            isPrimary: true,
+            button: 0,
+            buttons: ev.type === "pointerup" ? 0 : 1,
+          }),
+        );
+      }
+    },
+    { hudSel: hud, events },
+  );
+}
+
+/** Assert 1:1 live height while dragging (Layers / Inspect / Share). */
+async function assertSheetDragPhysics(page, hud, label) {
+  const pt = await sheetHeaderPoint(page, hud);
+  if (!pt) throw new Error(`[${label}] sheet drag (${hud}): no header`);
+
+  const h0 = await sheetAsideHeight(page, hud);
+  const upY = pt.y - 120;
+  await pointerOnSheetHeader(page, hud, [
+    { type: "pointerdown", x: pt.x, y: pt.y },
+    { type: "pointermove", x: pt.x, y: upY },
+  ]);
+  await flushDomLayout(page);
+  const h1 = await sheetAsideHeight(page, hud);
+  if (h1 < h0 + 80) {
+    throw new Error(`[${label}] sheet drag (${hud}): up-drag height ${h0.toFixed(0)} → ${h1.toFixed(0)}`);
+  }
+
+  const downY = upY + 240;
+  await pointerOnSheetHeader(page, hud, [{ type: "pointermove", x: pt.x, y: downY }]);
+  await flushDomLayout(page);
+  const h2 = await sheetAsideHeight(page, hud);
+  if (h2 > h1 - 120) {
+    throw new Error(`[${label}] sheet drag (${hud}): down-drag height ${h1.toFixed(0)} → ${h2.toFixed(0)}`);
+  }
+
+  const floorY = await page.evaluate(() => window.innerHeight - 60);
+  await pointerOnSheetHeader(page, hud, [
+    { type: "pointermove", x: pt.x, y: floorY },
+    { type: "pointerup", x: pt.x, y: floorY },
+  ]);
+  await page.waitForTimeout(350);
+  const sheet = await page.getAttribute(".app-root", "data-active-sheet");
+  if (sheet !== "none") {
+    throw new Error(`[${label}] sheet drag (${hud}): expected closed after release, got ${sheet}`);
+  }
+}
+
 async function closeInspectIfOpen(page) {
   await page.evaluate(() => {
     const btn = document.querySelector("[data-hud='inspect'] .close-btn");
@@ -224,7 +311,7 @@ async function closeInspectIfOpen(page) {
   await page.waitForTimeout(200);
 }
 
-async function assertSelection2D(page, label, { touch = false } = {}) {
+async function assertSelection2D(page, label, { touch = false, keepOpen = false } = {}) {
   const pt = await tree2dScreenPoint(page);
   if (!pt) throw new Error(`[${label}] 2D select: no tree marker found`);
 
@@ -251,7 +338,7 @@ async function assertSelection2D(page, label, { touch = false } = {}) {
   if (!inspectText.includes(pt2.id)) {
     throw new Error(`[${label}] 2D select: inspect missing tree id ${pt2.id}`);
   }
-  await closeInspectIfOpen(page);
+  if (!keepOpen) await closeInspectIfOpen(page);
 }
 
 async function assertSelection3D(page, label) {
@@ -302,7 +389,8 @@ async function exerciseMobile(page, label) {
   await assertMapUnobstructed(page, `${label}-initial`, 0.8);
   const sheet = await page.getAttribute(".app-root", "data-active-sheet");
   if (sheet !== "none") throw new Error(`[${label}] expected no active sheet on load, got ${sheet}`);
-  await assertSelection2D(page, `${label}-select-2d`, { touch: true });
+  await assertSelection2D(page, `${label}-select-2d`, { touch: true, keepOpen: true });
+  await assertSheetDragPhysics(page, "inspect", `${label}-sheet-inspect`);
 
   const map = page.locator("[data-map]");
   const box = await map.boundingBox();
@@ -315,19 +403,17 @@ async function exerciseMobile(page, label) {
   await page.click('button:has-text("Layers")');
   await page.waitForSelector('[data-hud="layers"]', { timeout: 10000 });
   await assertNoHudCollisions(page, `${label}-layers`);
-  const grabber = page.locator('[data-hud="layers"] .grabber');
-  if (await grabber.count()) {
-    const g = await grabber.boundingBox();
-    if (g) await dragMap(page, [g.x + g.width / 2, g.y + 2], [g.x + g.width / 2, g.y + 60]);
-  }
-  await page.click('[data-hud="layers"] .close-btn');
-  await page.waitForTimeout(300);
+  await assertSheetDragPhysics(page, "layers", `${label}-sheet-layers`);
 
   await page.click('button:has-text("Solar")');
   await page.waitForSelector('[data-hud="solar"]', { timeout: 10000 });
   await assertNoHudCollisions(page, `${label}-solar`);
   await page.click('[data-hud="solar"] .close-btn');
   await page.waitForTimeout(200);
+
+  await page.click("button.share-tab");
+  await page.waitForSelector('[data-hud="share"]', { timeout: 10000 });
+  await assertSheetDragPhysics(page, "share", `${label}-sheet-share`);
 
   await page.click(".view-2d3d-pill");
   await page.waitForSelector('[data-terrain-view]', { timeout: 30000 });
