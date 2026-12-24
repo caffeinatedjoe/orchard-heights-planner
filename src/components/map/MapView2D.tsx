@@ -138,7 +138,7 @@ type EditDrag =
   | { kind: "shape"; id: string; start: XY; before: AnnotationShape[]; moved: boolean; sx: number; sy: number }
   | { kind: "pan"; sx: number; sy: number; cx: number; cy: number; moved: boolean }
   | { kind: "pinch"; d0: number; k0: number; moved: boolean }
-  | { kind: "click"; id: string; sx: number; sy: number; moved: boolean; t0: number }
+  | { kind: "click"; id: string; sx: number; sy: number; cx: number; cy: number; moved: boolean; t0: number }
   | { kind: "feat-vertex"; idx: number; start: XY; orig: XY; moved: boolean; sx: number; sy: number };
 
 function layerOn(vis: LayerVisibility, key: string, fallback = true): boolean {
@@ -329,20 +329,23 @@ export function MapView2D({
   };
 
   const hitFeatureAt = (m: XY): string | null => {
-    const tol = pxTol(10);
+    const polyTol = pxTol(10);
+    for (const f of baseFeatures) {
+      if (!showLayer(f.layer)) continue;
+      if (f.geom !== "point") continue;
+      const [x, y] = f.pts[0];
+      const hitR = Math.max(pxTol(14), f.dia ? f.dia / 3 : 6);
+      if (Math.hypot(x - m[0], y - m[1]) < hitR) return f.id;
+    }
     for (const f of [...baseFeatures].reverse()) {
       if (!showLayer(f.layer)) continue;
-      if (f.geom === "point") {
-        const [x, y] = f.pts[0];
-        if (Math.hypot(x - m[0], y - m[1]) < tol + (f.dia ? f.dia / 4 : 4)) return f.id;
-      } else if (f.geom === "poly") {
-        const poly = f.pts as XY[];
-        if (inPoly(m[0], m[1], poly)) return f.id;
-        for (let i = 0; i < poly.length; i++) {
-          const a = poly[i];
-          const b = poly[(i + 1) % poly.length];
-          if (segDist(m[0], m[1], a, b) < tol) return f.id;
-        }
+      if (f.geom !== "poly") continue;
+      const poly = f.pts as XY[];
+      if (inPoly(m[0], m[1], poly)) return f.id;
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i];
+        const b = poly[(i + 1) % poly.length];
+        if (segDist(m[0], m[1], a, b) < polyTol) return f.id;
       }
     }
     return null;
@@ -397,7 +400,7 @@ export function MapView2D({
         return;
       }
     }
-    const pan = tool === "hand" || spaceDown || ev.button === 1 || (browseMode && tool === "select");
+    const pan = tool === "hand" || spaceDown || ev.button === 1;
     if (pan) {
       const v = viewRef.current;
       editDrag.current = { kind: "pan", sx: ev.clientX, sy: ev.clientY, cx: v.cx, cy: v.cy, moved: false };
@@ -461,7 +464,17 @@ export function MapView2D({
 
     if (tool === "select") {
       const id = hitShape(m) || hitFeatureAt(m);
-      editDrag.current = { kind: "click", id: id ?? "", sx: ev.clientX, sy: ev.clientY, moved: false, t0: performance.now() };
+      const v = viewRef.current;
+      editDrag.current = {
+        kind: "click",
+        id: id ?? "",
+        sx: ev.clientX,
+        sy: ev.clientY,
+        cx: v.cx,
+        cy: v.cy,
+        moved: false,
+        t0: performance.now(),
+      };
     }
   };
 
@@ -493,6 +506,27 @@ export function MapView2D({
       onEditVerticesChange(next);
       return;
     }
+    if (ed?.kind === "click") {
+      const travel = Math.hypot(ev.clientX - ed.sx, ev.clientY - ed.sy);
+      if (travel > 6) {
+        editDrag.current = {
+          kind: "pan",
+          sx: ed.sx,
+          sy: ed.sy,
+          cx: ed.cx,
+          cy: ed.cy,
+          moved: true,
+        };
+        const panEd = editDrag.current;
+        const v = viewRef.current;
+        setViewNow({
+          cx: panEd.cx - ((ev.clientX - panEd.sx) / size.w) * (size.w / v.k),
+          cy: panEd.cy - ((ev.clientY - panEd.sy) / size.h) * (size.h / v.k),
+          k: v.k,
+        });
+        return;
+      }
+    }
     if (ed?.kind === "pan") {
       if (Math.hypot(ev.clientX - ed.sx, ev.clientY - ed.sy) > 4) ed.moved = true;
       const v = viewRef.current;
@@ -523,7 +557,6 @@ export function MapView2D({
     if (penDrag.current?.kind === "close") finishDraft(true);
     penDrag.current = null;
     editDrag.current = null;
-    if (ev.pointerId === 1) return;
     if (!ed) return;
     if (ed.kind === "pinch" || ed.kind === "pan") return;
     if (ed.kind === "feat-vertex") return;

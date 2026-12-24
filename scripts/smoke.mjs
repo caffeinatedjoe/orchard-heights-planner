@@ -155,17 +155,160 @@ async function dragMap(page, from, to) {
   await page.mouse.up();
 }
 
+/** 2D map uses React pointer handlers on SVG; Playwright mouse alone often never reaches them. */
+async function pointerOnMap(page, steps) {
+  await page.evaluate((events) => {
+    const svg = document.querySelector("[data-map]");
+    if (!svg) throw new Error("missing [data-map]");
+    for (const ev of events) {
+      svg.dispatchEvent(
+        new PointerEvent(ev.type, {
+          bubbles: true,
+          cancelable: true,
+          clientX: ev.x,
+          clientY: ev.y,
+          pointerId: ev.pointerId ?? 1,
+          pointerType: ev.pointerType ?? "mouse",
+          isPrimary: true,
+          button: 0,
+          buttons: ev.type === "pointerup" ? 0 : 1,
+        }),
+      );
+    }
+  }, steps);
+}
+
+async function pointerDragMap(page, from, to, { pointerType = "mouse", pointerId = 1 } = {}) {
+  const mid = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
+  await pointerOnMap(page, [
+    { type: "pointerdown", x: from[0], y: from[1], pointerType, pointerId },
+    { type: "pointermove", x: mid[0], y: mid[1], pointerType, pointerId },
+    { type: "pointermove", x: to[0], y: to[1], pointerType, pointerId },
+    { type: "pointerup", x: to[0], y: to[1], pointerType, pointerId },
+  ]);
+}
+
+async function pointerTapMap(page, x, y, { pointerType = "mouse", pointerId = 1 } = {}) {
+  await pointerOnMap(page, [
+    { type: "pointerdown", x, y, pointerType, pointerId },
+    { type: "pointerup", x, y, pointerType, pointerId },
+  ]);
+}
+
+async function tree2dScreenPoint(page) {
+  return page.evaluate(() => {
+    const g = document.querySelector("[data-id^='T-']");
+    if (!g) return null;
+    const id = g.getAttribute("data-id");
+    const c = g.querySelector("circle");
+    if (!c || !id) return null;
+    const r = c.getBoundingClientRect();
+    if (r.width < 1) return null;
+    return { id, x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  });
+}
+
+async function closeInspectIfOpen(page) {
+  await page.evaluate(() => {
+    const btn = document.querySelector("[data-hud='inspect'] .close-btn");
+    if (btn) btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await page
+    .waitForFunction(
+      () =>
+        document.querySelector(".app-root")?.getAttribute("data-active-sheet") === "none" &&
+        !document.querySelector(".drawer-right[data-hud='inspect']"),
+      { timeout: 5000 },
+    )
+    .catch(() => {});
+  await page.waitForTimeout(200);
+}
+
+async function assertSelection2D(page, label, { touch = false } = {}) {
+  const pt = await tree2dScreenPoint(page);
+  if (!pt) throw new Error(`[${label}] 2D select: no tree marker found`);
+
+  const mapBox = await page.locator("[data-map]").boundingBox();
+  if (!mapBox) throw new Error(`[${label}] 2D select: map missing`);
+  const panX = mapBox.x + mapBox.width * 0.35;
+  const panY = mapBox.y + mapBox.height * 0.45;
+  const vbBefore = await page.getAttribute("[data-map]", "viewBox");
+  await pointerDragMap(page, [panX, panY], [panX + 45, panY + 35]);
+  await page.waitForTimeout(250);
+  const sheetAfterPan = await page.getAttribute(".app-root", "data-active-sheet");
+  if (sheetAfterPan === "inspect") throw new Error(`[${label}] 2D select: drag opened inspect sheet`);
+  const vbAfter = await page.getAttribute("[data-map]", "viewBox");
+  if (vbBefore === vbAfter) throw new Error(`[${label}] 2D select: drag did not pan viewBox`);
+
+  const pt2 = (await tree2dScreenPoint(page)) ?? pt;
+  if (touch) {
+    await pointerTapMap(page, pt2.x, pt2.y, { pointerType: "touch", pointerId: 1 });
+  } else {
+    await pointerTapMap(page, pt2.x, pt2.y, { pointerType: "mouse", pointerId: 1 });
+  }
+  await page.waitForSelector('[data-hud="inspect"]', { timeout: 8000 });
+  const inspectText = await page.locator('[data-hud="inspect"]').innerText();
+  if (!inspectText.includes(pt2.id)) {
+    throw new Error(`[${label}] 2D select: inspect missing tree id ${pt2.id}`);
+  }
+  await closeInspectIfOpen(page);
+}
+
+async function assertSelection3D(page, label) {
+  await page.waitForSelector("[data-terrain-view][data-terrain-mesh='ready']", { timeout: 30000 });
+  await page.waitForTimeout(600);
+  const meta = await page.evaluate(() => {
+    const v = document.querySelector("[data-terrain-view]");
+    const canvas = document.querySelector("[data-terrain-view] canvas");
+    if (!v || !canvas) return null;
+    return {
+      tap: v.dataset.testTreeTap,
+      id: v.dataset.testTreeId,
+      rect: canvas.getBoundingClientRect(),
+    };
+  });
+  if (!meta?.tap || !meta.id) throw new Error(`[${label}] 3D select: missing testTreeTap metadata`);
+  const [fx, fy] = meta.tap.split(",").map(Number);
+  const x = meta.rect.left + fx * meta.rect.width;
+  const y = meta.rect.top + fy * meta.rect.height;
+  await page.evaluate(([x, y]) => {
+    const canvas = document.querySelector("[data-terrain-view] canvas");
+    if (!canvas) throw new Error("missing terrain canvas");
+    const mk = (type) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: x,
+        clientY: y,
+        pointerId: 1,
+        pointerType: "mouse",
+        isPrimary: true,
+        button: 0,
+        buttons: type === "pointerup" ? 0 : 1,
+      });
+    canvas.dispatchEvent(mk("pointerdown"));
+    canvas.dispatchEvent(mk("pointerup"));
+  }, [x, y]);
+  await page.waitForSelector('[data-hud="inspect"]', { timeout: 8000 });
+  const inspectText = await page.locator('[data-hud="inspect"]').innerText();
+  if (!inspectText.includes(meta.id)) {
+    throw new Error(`[${label}] 3D select: inspect missing ${meta.id}`);
+  }
+  await closeInspectIfOpen(page);
+}
+
 async function exerciseMobile(page, label) {
   await assertNoHudCollisions(page, `${label}-initial`);
   await assertMapUnobstructed(page, `${label}-initial`, 0.8);
   const sheet = await page.getAttribute(".app-root", "data-active-sheet");
   if (sheet !== "none") throw new Error(`[${label}] expected no active sheet on load, got ${sheet}`);
+  await assertSelection2D(page, `${label}-select-2d`, { touch: true });
 
   const map = page.locator("[data-map]");
   const box = await map.boundingBox();
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;
-  await dragMap(page, [cx, cy], [cx + 60, cy + 40]);
+  await pointerDragMap(page, [cx, cy], [cx + 60, cy + 40], { pointerType: "touch", pointerId: 1 });
   const sheetAfterPan = await page.getAttribute(".app-root", "data-active-sheet");
   if (sheetAfterPan === "inspect") throw new Error(`[${label}] pan opened inspector`);
 
@@ -189,6 +332,7 @@ async function exerciseMobile(page, label) {
   await page.click(".view-2d3d-pill");
   await page.waitForSelector('[data-terrain-view]', { timeout: 30000 });
   await assertTerrainReady(page, `${label}-3d`);
+  await assertSelection3D(page, `${label}-select-3d`);
   await assertStudioBackdrop(page, `${label}-3d-studio`);
   await dragMap(page, [cx, cy], [cx - 50, cy - 30]);
   await assertNoHudCollisions(page, `${label}-3d`);
@@ -228,6 +372,8 @@ async function exerciseMobile(page, label) {
 }
 
 async function exerciseDesktop(page, label) {
+  await assertSelection2D(page, `${label}-select-2d`, { touch: false });
+
   const split = page.locator('button:has-text("Split")');
   if (await split.isVisible()) {
     await split.click();
@@ -242,6 +388,7 @@ async function exerciseDesktop(page, label) {
   await page.click('button:has-text("3D Terrain")');
   await page.waitForSelector("[data-terrain-view]", { timeout: 30000 });
   await assertTerrainReady(page, `${label}-3d`);
+  await assertSelection3D(page, `${label}-select-3d`);
   await assertCoord3D(page, `${label}-3d-coords`);
   await assertNoHudCollisions(page, `${label}-3d`);
 

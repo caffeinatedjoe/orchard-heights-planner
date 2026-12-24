@@ -210,6 +210,17 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
   } | null>(null);
   const raycaster = useRef(new THREE.Raycaster());
   const pointerDown = useRef({ x: 0, y: 0, t: 0, pid: -1 });
+  const onSelectIdRef = useRef(onSelectId);
+  onSelectIdRef.current = onSelectId;
+
+  const isObjectVisible = useCallback((obj: THREE.Object3D | null): boolean => {
+    let o: THREE.Object3D | null = obj;
+    while (o) {
+      if (!o.visible) return false;
+      o = o.parent;
+    }
+    return true;
+  }, []);
 
   const grid = useMemo(() => decodeGrid(), []);
   const drivesOn = layerVisibility?.driveway !== false;
@@ -431,12 +442,22 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
     mount.dataset.terrainSpan = `${TERRAIN_SPAN_X},${TERRAIN_SPAN_Y}`;
     mount.dataset.feetToThreeZSign = "-1";
 
-    const tapPointer = (type: string) => (ev: PointerEvent) => {
-      if (type === "down") {
-        pointerDown.current = { x: ev.clientX, y: ev.clientY, t: performance.now(), pid: ev.pointerId };
-        return;
+    const pickIdFromObject = (root: THREE.Object3D): string | null => {
+      let o: THREE.Object3D | null = root;
+      while (o) {
+        const id = o.userData.pickId ?? (o.name?.startsWith("T-") ? o.name : null);
+        if (id) return String(id);
+        o = o.parent;
       }
-      if (type !== "up" || ev.pointerId !== pointerDown.current.pid) return;
+      return null;
+    };
+
+    const onPointerDown = (ev: PointerEvent) => {
+      pointerDown.current = { x: ev.clientX, y: ev.clientY, t: performance.now(), pid: ev.pointerId };
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerDown.current.pid) return;
       const dt = performance.now() - pointerDown.current.t;
       const dist = Math.hypot(ev.clientX - pointerDown.current.x, ev.clientY - pointerDown.current.y);
       if (dist >= 8 || dt >= 350) return;
@@ -446,21 +467,34 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
       raycaster.current.setFromCamera(new THREE.Vector2(x, y), camera);
       const hits = raycaster.current.intersectObjects(scene.children, true);
       for (const h of hits) {
-        let o: THREE.Object3D | null = h.object;
-        while (o) {
-          const id = o.userData.pickId ?? (o.name?.startsWith("T-") ? o.name : null);
-          if (id && onSelectId) {
-            onSelectId(String(id));
-            return;
-          }
-          o = o.parent;
+        if (!isObjectVisible(h.object)) continue;
+        const id = pickIdFromObject(h.object);
+        if (id) {
+          onSelectIdRef.current?.(id);
+          return;
         }
       }
-      onSelectId?.(null);
+      onSelectIdRef.current?.(null);
     };
 
-    renderer.domElement.addEventListener("pointerdown", tapPointer("down"));
-    renderer.domElement.addEventListener("pointerup", tapPointer("up"));
+    renderer.domElement.addEventListener("pointerdown", onPointerDown);
+    renderer.domElement.addEventListener("pointerup", onPointerUp);
+
+    const projectPickTestTap = () => {
+      const sample = trees.find((t) => t.visible) ?? trees[0];
+      if (!sample) return;
+      const world = new THREE.Vector3();
+      sample.updateMatrixWorld(true);
+      sample.getWorldPosition(world);
+      world.project(camera);
+      if (world.z > 1) return;
+      mount.dataset.testTreeTap = `${((world.x + 1) / 2).toFixed(4)},${((1 - world.y) / 2).toFixed(4)}`;
+      mount.dataset.testTreeId = sample.name;
+    };
+    requestAnimationFrame(() => {
+      controls.update();
+      projectPickTestTap();
+    });
 
     let frame = 0;
     const animate = () => {
@@ -487,8 +521,8 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
 
     return () => {
       cancelAnimationFrame(frame);
-      renderer.domElement.removeEventListener("pointerdown", tapPointer("down"));
-      renderer.domElement.removeEventListener("pointerup", tapPointer("up"));
+      renderer.domElement.removeEventListener("pointerdown", onPointerDown);
+      renderer.domElement.removeEventListener("pointerup", onPointerUp);
       ro.disconnect();
       controls.dispose();
       renderer.dispose();
