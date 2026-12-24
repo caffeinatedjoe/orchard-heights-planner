@@ -1,5 +1,6 @@
 import type { LayerVisibility } from "../map/MapView2D";
 import { FUTURE_REMOVED_TREE_IDS, type PropertyStateMode } from "../../data/propertyState";
+import { sheetSnapClass, useSheetGesture, type SheetSnap } from "../../hooks/useSheetGesture";
 
 export type LayerTreeVariant = "desktop-drawer" | "mobile-sheet";
 
@@ -19,6 +20,8 @@ interface Props {
   onProposedHouse: (v: boolean) => void;
   hasUnsavedAnnotations?: boolean;
   onClose?: () => void;
+  snap?: SheetSnap;
+  onSnap?: (s: SheetSnap) => void;
 }
 
 const TOGGLE_ROWS: [keyof LayerVisibility, string][] = [
@@ -53,7 +56,14 @@ export function LayerTree({
   onProposedHouse,
   hasUnsavedAnnotations,
   onClose,
+  snap = "half",
+  onSnap,
 }: Props) {
+  const settleSnap = snap === "closed" ? "half" : snap;
+  const { sheetRef, sheetStyle, isDragging, headerProps } = useSheetGesture(settleSnap, onSnap ?? (() => {}), {
+    allowFull: true,
+    onClose,
+  });
   const q = treeSearch.trim().toUpperCase();
   const filteredTrees = treeIds.filter((id) => {
     if (q && !id.toUpperCase().includes(q)) return false;
@@ -63,12 +73,21 @@ export function LayerTree({
     return true;
   });
 
-  const rootClass = variant === "mobile-sheet" ? "mobile-sheet panel-layers" : "drawer drawer-left layers-drawer";
+  const rootClass =
+    variant === "mobile-sheet"
+      ? `mobile-sheet panel-layers ${isDragging ? "sheet-dragging" : sheetSnapClass(settleSnap)}`
+      : "drawer drawer-left layers-drawer";
 
   return (
-    <aside className={`glass ${rootClass}`} data-hud="layers" aria-label="Layers">
+    <aside
+      ref={variant === "mobile-sheet" ? sheetRef : undefined}
+      style={variant === "mobile-sheet" ? sheetStyle : undefined}
+      className={`glass ${rootClass}`}
+      data-hud="layers"
+      aria-label="Layers"
+    >
       {variant === "mobile-sheet" ? (
-        <header className="sheet-header">
+        <header className="sheet-header" {...headerProps}>
           <div className="grabber" aria-hidden />
           <div className="sheet-header-row">
             <h2>

@@ -127,41 +127,73 @@
   right: 0;
   bottom: calc(var(--mobile-bar-h) + 2px);
   z-index: 25;
-  max-height: 50dvh;
+  height: 48dvh;
+  max-height: 48dvh;
   border-radius: 16px 16px 0 0;
   border-bottom: none;
   display: flex;
   flex-direction: column;
   pointer-events: auto;
+  transition:
+    height 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    max-height 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .mobile-sheet.sheet-snap-peek {
-  max-height: 210px;
+  height: max(160px, 22dvh);
+  max-height: max(160px, 22dvh);
 }
 
 .mobile-sheet.sheet-snap-half {
-  max-height: 52dvh;
+  height: 48dvh;
+  max-height: 48dvh;
 }
 
 .mobile-sheet.sheet-snap-full {
-  max-height: 82dvh;
+  height: 84dvh;
+  max-height: 84dvh;
+}
+
+.mobile-sheet.sheet-dragging {
+  transition: none;
 }
 
 .sheet-header {
   flex-shrink: 0;
-  padding: 8px 12px 4px;
+  padding: 4px 12px 4px;
   position: sticky;
   top: 0;
   background: inherit;
   border-radius: 16px 16px 0 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+  min-height: 48px;
+}
+
+.sheet-header:active {
+  cursor: grabbing;
 }
 
 .grabber {
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 4px;
+  width: 100%;
+  max-width: 120px;
+  cursor: inherit;
+}
+
+.grabber::before {
+  content: "";
+  display: block;
   width: 36px;
   height: 5px;
   border-radius: 3px;
   background: rgba(255, 255, 255, 0.22);
-  margin: 0 auto 8px;
 }
 
 .sheet-header-row {
@@ -180,9 +212,11 @@
 }
 
 .sheet-body {
-  overflow: auto;
-  padding: 0 14px 14px;
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 0 14px 14px;
 }
 
 .icon-btn {

@@ -85,6 +85,8 @@ export default function App() {
   const [rightDrawer, setRightDrawer] = useState<RightDrawer>(null);
   const [desktopShareOpen, setDesktopShareOpen] = useState(false);
   const [inspectSnap, setInspectSnap] = useState<SheetSnap>("peek");
+  const [layersSnap, setLayersSnap] = useState<SheetSnap>("half");
+  const [solarSnap, setSolarSnap] = useState<SheetSnap>("half");
   const [shareSnap, setShareSnap] = useState<SheetSnap>("half");
   const [compassAz, setCompassAz] = useState(0);
 
@@ -101,7 +103,6 @@ export default function App() {
     setAnnotations,
   } = useRedlineBatch();
   const annotations = batch.annotations;
-  const shareGesture = useSheetGesture(shareSnap, setShareSnap, { allowFull: true });
 
   const treeIds = useMemo(
     () => BASE_FEATURES.filter((f) => isTreeFeature(f) && f.layer === "trees").map((f) => f.id),
@@ -126,6 +127,32 @@ export default function App() {
   }, []);
 
   const closeSheet = useCallback(() => setActiveSheet(null), []);
+
+  const onLayersSnap = useCallback(
+    (s: SheetSnap) => {
+      setLayersSnap(s);
+      if (s === "closed") closeSheet();
+    },
+    [closeSheet],
+  );
+
+  const onSolarSnap = useCallback(
+    (s: SheetSnap) => {
+      setSolarSnap(s);
+      if (s === "closed") closeSheet();
+    },
+    [closeSheet],
+  );
+
+  const onShareSnap = useCallback(
+    (s: SheetSnap) => {
+      setShareSnap(s);
+      if (s === "closed") closeSheet();
+    },
+    [closeSheet],
+  );
+
+  const shareGesture = useSheetGesture(shareSnap, onShareSnap, { allowFull: true, onClose: closeSheet });
 
   const enterDrawMode = useCallback(() => {
     setUiMode("draw");
@@ -457,6 +484,8 @@ export default function App() {
               onProposedHouse={setProposedHouse}
               hasUnsavedAnnotations={batchCount > 0}
               onClose={closeSheet}
+              snap={layersSnap}
+              onSnap={onLayersSnap}
             />
           ) : null}
 
@@ -472,8 +501,8 @@ export default function App() {
               onNoteChange={() => {}}
               onResetFeature={() => {}}
               onClose={closeSheet}
-              snap="half"
-              onSnap={() => {}}
+              snap={solarSnap}
+              onSnap={onSolarSnap}
               solarActive
               solar={solar}
             />
@@ -512,9 +541,14 @@ export default function App() {
           ) : null}
 
           {activeSheet === "share" ? (
-            <aside className={`glass mobile-sheet panel-share ${sheetSnapClass(shareSnap)}`} data-hud="share">
+            <aside
+              ref={shareGesture.sheetRef}
+              style={shareGesture.sheetStyle}
+              className={`glass mobile-sheet panel-share ${shareGesture.isDragging ? "sheet-dragging" : sheetSnapClass(shareSnap)}`}
+              data-hud="share"
+            >
               <header className="sheet-header" {...shareGesture.headerProps}>
-                <div className="grabber" aria-hidden role="button" tabIndex={0} onClick={shareGesture.togglePeekHalf} />
+                <div className="grabber" aria-hidden />
                 <div className="sheet-header-row">
                   <h2>Share{batchCount ? ` (${batchCount})` : ""}</h2>
                   <button type="button" className="icon-btn close-btn" onClick={closeSheet} aria-label="Close">
@@ -536,7 +570,13 @@ export default function App() {
                 <button
                   type="button"
                   className={activeSheet === "layers" ? "active" : ""}
-                  onClick={() => setActiveSheet((s) => (s === "layers" ? null : "layers"))}
+                  onClick={() => {
+                    if (activeSheet === "layers") closeSheet();
+                    else {
+                      setLayersSnap("half");
+                      openSheet("layers");
+                    }
+                  }}
                 >
                   Layers
                 </button>
@@ -557,7 +597,17 @@ export default function App() {
                 <button type="button" onClick={enterDrawMode}>
                   Draw
                 </button>
-                <button type="button" className="share-tab" onClick={() => setActiveSheet((s) => (s === "share" ? null : "share"))}>
+                <button
+                  type="button"
+                  className="share-tab"
+                  onClick={() => {
+                    if (activeSheet === "share") closeSheet();
+                    else {
+                      setShareSnap("half");
+                      openSheet("share");
+                    }
+                  }}
+                >
                   Share{batchCount ? ` (${batchCount})` : ""}
                 </button>
               </>

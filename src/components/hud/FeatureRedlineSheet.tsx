@@ -57,8 +57,15 @@ export function FeatureRedlineSheet({
   solar,
   onFocusTree,
 }: Props) {
-  const { headerProps, togglePeekHalf } = useSheetGesture(snap, onSnap, { allowFull: false });
+  const settleSnap = snap === "closed" ? "peek" : snap;
+  const { sheetRef, sheetStyle, isDragging, headerProps, togglePeekHalf } = useSheetGesture(settleSnap, onSnap, {
+    allowFull: true,
+    onClose,
+  });
   const feat = selectedId ? BASE_FEATURES.find((f) => f.id === selectedId) : null;
+
+  const mobileAsideProps = variant === "mobile-sheet" ? { ref: sheetRef, style: sheetStyle } : {};
+  const mobileSnapClass = isDragging ? "sheet-dragging" : sheetSnapClass(settleSnap);
 
   const edited = Boolean(featureEdit?.geometry || featureEdit?.transform || featureEdit?.note);
   const note = featureEdit?.note ?? "";
@@ -68,13 +75,13 @@ export function FeatureRedlineSheet({
   const isBuilding = feat && (feat.layer === "polebarn" || feat.layer === "house" || feat.layer === "garage" || feat.layer === "outbuilding" || feat.layer === "pumphouse");
 
   const rootClass =
-    variant === "mobile-sheet"
-      ? `mobile-sheet panel-inspect ${sheetSnapClass(snap === "closed" ? "peek" : snap)}`
-      : "drawer drawer-right";
+    variant === "mobile-sheet" ? `mobile-sheet panel-inspect ${mobileSnapClass}` : "drawer drawer-right";
+  const solarRoot =
+    variant === "mobile-sheet" ? `mobile-sheet panel-solar ${mobileSnapClass}` : "drawer drawer-right";
 
   if (solarActive && solar && !selectedId) {
     return (
-      <aside className={`glass ${variant === "mobile-sheet" ? "mobile-sheet panel-solar sheet-snap-half" : "drawer drawer-right"}`} data-hud="solar">
+      <aside {...mobileAsideProps} className={`glass ${solarRoot}`} data-hud="solar">
         <SheetHeader title="☀ Solar" onClose={onClose} headerProps={variant === "mobile-sheet" ? headerProps : undefined} onToggle={variant === "mobile-sheet" ? togglePeekHalf : undefined} />
         <div className="sheet-body">
           <p className="mono big">{solar.poleWest.yield_} / {solar.poleEast.yield_} kWh/kW-yr</p>
@@ -88,7 +95,7 @@ export function FeatureRedlineSheet({
   if (selectedAnnotation) {
     const m = measureShape(selectedAnnotation);
     return (
-      <aside className={`glass ${rootClass}`} data-hud="inspect">
+      <aside {...mobileAsideProps} className={`glass ${rootClass}`} data-hud="inspect">
         <SheetHeader title={selectedAnnotation.label || "Sketch"} subtitle={selectedAnnotation.id} onClose={onClose} headerProps={variant === "mobile-sheet" ? headerProps : undefined} onToggle={variant === "mobile-sheet" ? togglePeekHalf : undefined} />
         <div className="sheet-body">
           <p>{selectedAnnotation.notes || "—"}</p>
@@ -109,7 +116,7 @@ export function FeatureRedlineSheet({
     const shade = solar?.shadingTrees.find((t) => t.id === feat.id);
 
     return (
-      <aside className={`glass ${rootClass}`} data-hud="inspect">
+      <aside {...mobileAsideProps} className={`glass ${rootClass}`} data-hud="inspect">
         <SheetHeader
           title={humanLabel(feat)}
           subtitle={feat.id}
@@ -152,7 +159,7 @@ export function FeatureRedlineSheet({
   }
 
   return (
-    <aside className={`glass ${rootClass}`} data-hud="inspect">
+    <aside {...mobileAsideProps} className={`glass ${rootClass}`} data-hud="inspect">
       <SheetHeader
         title={humanLabel(feat)}
         subtitle={feat.id}
@@ -215,7 +222,13 @@ function SheetHeader({
 }) {
   return (
     <header className="sheet-header" {...headerProps}>
-      <div className="grabber" aria-hidden onClick={onToggle} role={onToggle ? "button" : undefined} tabIndex={onToggle ? 0 : undefined} />
+      <div
+        className="grabber"
+        aria-hidden
+        role={onToggle ? "button" : undefined}
+        tabIndex={onToggle ? 0 : undefined}
+        onKeyDown={onToggle ? (e) => e.key === "Enter" && onToggle() : undefined}
+      />
       <div className="sheet-header-row">
         <div>
           <h2>{title}</h2>
