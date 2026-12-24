@@ -224,6 +224,15 @@ async function sheetAsideHeight(page, hud) {
   }, hud);
 }
 
+async function flushDomLayout(page) {
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+      }),
+  );
+}
+
 async function pointerOnSheetHeader(page, hud, events) {
   await page.evaluate(
     ({ hudSel, events: evs }) => {
@@ -260,6 +269,7 @@ async function assertSheetDragPhysics(page, hud, label) {
     { type: "pointerdown", x: pt.x, y: pt.y },
     { type: "pointermove", x: pt.x, y: upY },
   ]);
+  await flushDomLayout(page);
   const h1 = await sheetAsideHeight(page, hud);
   if (h1 < h0 + 80) {
     throw new Error(`[${label}] sheet drag (${hud}): up-drag height ${h0.toFixed(0)} → ${h1.toFixed(0)}`);
@@ -267,6 +277,7 @@ async function assertSheetDragPhysics(page, hud, label) {
 
   const downY = upY + 240;
   await pointerOnSheetHeader(page, hud, [{ type: "pointermove", x: pt.x, y: downY }]);
+  await flushDomLayout(page);
   const h2 = await sheetAsideHeight(page, hud);
   if (h2 > h1 - 120) {
     throw new Error(`[${label}] sheet drag (${hud}): down-drag height ${h1.toFixed(0)} → ${h2.toFixed(0)}`);
