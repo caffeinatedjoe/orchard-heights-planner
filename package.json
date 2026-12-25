@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "verify:mapping": "node scripts/verify-mesh-mapping.mjs"
   },
   "dependencies": {
     "@types/three": "^0.188.0",

@@ -13,11 +13,14 @@ import contours2d from "../../data/raw/contours2d.json";
 import layers3d from "../../data/raw/layers3d.json";
 import terrainMeta from "../../data/raw/terrain.json";
 import onshape from "../../data/raw/onshape.json";
+import { SEMANTIC, type PropertyStateMode } from "../../data/propertyState";
 import {
-  FUTURE_REMOVED_TREE_IDS,
-  SEMANTIC,
-  type PropertyStateMode,
-} from "../../data/propertyState";
+  bldMeshFeatureId,
+  onshapeMeshFeatureId,
+  visibleFeatureIds,
+  type SceneLayerToggles,
+  type VisibilityInput,
+} from "../../data/sceneModel";
 import { arrivalCam, camPosition, camTarget, type Cam } from "../../lib/camera3d";
 import { clipSegmentToTerrain } from "../../lib/coordFrame";
 import { inPolyFt, meshFromFlat, ribbonVerts } from "../../lib/mesh3d";
@@ -89,13 +92,6 @@ const TREE_GHOST_RGB: Record<number, string> = {
 
 function rgb01(triplet: number[]): [number, number, number] {
   return [triplet[0] / 255, triplet[1] / 255, triplet[2] / 255];
-}
-
-function buildingIndexRole(i: number): "neighbor" | "house" | "poleitem" | "other" {
-  if (i >= 0 && i <= 6) return "neighbor";
-  if ((i >= 7 && i <= 15) || (i >= 19 && i <= 29) || i === 31 || i === 32) return "house";
-  if (i === 30) return "poleitem";
-  return "other";
 }
 
 function lathe(profile: [number, number][], segments: number): THREE.BufferGeometry {
@@ -207,6 +203,7 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
     contours: THREE.LineSegments | null;
     parcels: THREE.Mesh | null;
     drives: THREE.Mesh | null;
+    terrain: THREE.Mesh | null;
   } | null>(null);
   const raycaster = useRef(new THREE.Raycaster());
   const pointerDown = useRef({ x: 0, y: 0, t: 0, pid: -1 });
@@ -223,7 +220,6 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
   }, []);
 
   const grid = useMemo(() => decodeGrid(), []);
-  const drivesOn = layerVisibility?.driveway !== false;
 
   const applyCam = useCallback(
     (c: Cam) => {
@@ -319,6 +315,7 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
     terrainGeo.computeVertexNormals();
     const terrain = new THREE.Mesh(terrainGeo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
     terrain.name = "terrain-ground";
+    terrain.userData.featureId = "TERRAIN_SURFACE";
     scene.add(terrain);
 
     const contourPts: number[] = [];
@@ -342,6 +339,7 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
       contourGeo,
       new THREE.LineBasicMaterial({ color: 0x2a1810, transparent: true, opacity: 0.6 }),
     );
+    contours.userData.featureId = "CONTOURS";
     scene.add(contours);
     if (contourPts.length >= 3) {
       let cMinX = Infinity;
@@ -365,16 +363,19 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
       doubleSide: true,
     });
     parcels.name = "parcels";
+    parcels.userData.featureId = "PARCELS_MESH_3D";
     scene.add(parcels);
 
-    const surfMeshes = SURF.map(([, col, v]) =>
-      meshFromFlat(v as number[], new THREE.Color(rgb01(col)[0], rgb01(col)[1], rgb01(col)[2]), exaggeration, {
+    const surfMeshes = SURF.map(([key, col, v]) => {
+      const mesh = meshFromFlat(v as number[], new THREE.Color(rgb01(col)[0], rgb01(col)[1], rgb01(col)[2]), exaggeration, {
         polygonOffset: true,
         liftZ: 0.45,
         dedupe: true,
         doubleSide: true,
-      }),
-    );
+      });
+      mesh.userData.featureId = `SURF_${key}`;
+      return mesh;
+    });
     const surfGroup = new THREE.Group();
     surfGroup.name = "surf";
     surfMeshes.forEach((m, i) => {
@@ -391,19 +392,21 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
       doubleSide: true,
     });
     drives.name = "drives";
+    drives.userData.featureId = "DRIVES_MESH_3D";
     scene.add(drives);
 
     const bldMeshes: THREE.Mesh[] = [];
     BLDS.forEach((row, i) => {
       const col = row[1] as number[];
       const verts = row[2] as number[];
+      if (!verts.length) return;
       const color = rgb01(col);
       const mesh = meshFromFlat(verts, new THREE.Color(color[0], color[1], color[2]), exaggeration, {
         doubleSide: true,
         dedupe: i === 16 || i === 30,
       });
       mesh.userData.bldIndex = i;
-      mesh.userData.role = buildingIndexRole(i);
+      mesh.userData.featureId = bldMeshFeatureId(i);
       mesh.userData.pickId = `bld-${i}`;
       bldMeshes.push(mesh);
       scene.add(mesh);
@@ -419,7 +422,7 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
           dedupe: true,
           doubleSide: true,
         });
-        mesh.userData.layer = layer;
+        mesh.userData.featureId = onshapeMeshFeatureId(layer, idx);
         mesh.userData.pickId = `${layer}-${idx}`;
         onshapeMeshes.push(mesh);
         scene.add(mesh);
@@ -430,12 +433,22 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
     const treeGroup = new THREE.Group();
     TREES.forEach((row) => {
       const obj = makeGhostTree(row, exaggeration);
+      obj.userData.featureId = row[0] as string;
       trees.push(obj);
       treeGroup.add(obj);
     });
     scene.add(treeGroup);
 
-    groupsRef.current = { bldMeshes, onshapeMeshes, surfMeshes, trees, contours, parcels, drives };
+    groupsRef.current = {
+      bldMeshes,
+      onshapeMeshes,
+      surfMeshes,
+      trees,
+      contours,
+      parcels,
+      drives,
+      terrain,
+    };
 
     resetArrival();
     mount.dataset.terrainMesh = "ready";
@@ -539,43 +552,65 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
     if (cameraPreset) applyCam(presetCam(cameraPreset, grid));
   }, [cameraPreset, applyCam, grid]);
 
+  const collectVisibleFromScene = useCallback((g: NonNullable<typeof groupsRef.current>) => {
+    const visible = new Set<string>();
+    const visit = (obj: THREE.Object3D) => {
+      const fid = obj.userData.featureId as string | undefined;
+      if (fid && obj.visible) visible.add(fid);
+    };
+    g.bldMeshes.forEach(visit);
+    g.onshapeMeshes.forEach(visit);
+    g.surfMeshes.forEach(visit);
+    g.trees.forEach(visit);
+    if (g.drives) visit(g.drives);
+    if (g.contours) visit(g.contours);
+    if (g.parcels) visit(g.parcels);
+    return [...visible].sort();
+  }, []);
+
   useEffect(() => {
     const g = groupsRef.current;
     const mount = mountRef.current;
     if (!g) return;
-    const showProp = mode !== "current" && proposedHouse;
-    const hideExistingHouse = showProp;
-    const poleBarnOn = layerVisibility?.polebarn !== false;
-    const pumpOn = layerVisibility?.pumphouse !== false;
-    const poleOn = layerVisibility?.pole !== false;
 
-    g.bldMeshes.forEach((mesh) => {
-      const role = mesh.userData.role as ReturnType<typeof buildingIndexRole>;
-      let vis = true;
-      if (role === "poleitem") vis = mode === "future" && poleBarnOn;
-      if (role === "house" && hideExistingHouse) vis = false;
-      if (role === "neighbor" && mode === "current") vis = true;
-      mesh.visible = vis;
-      if (role === "poleitem" && solarActive && vis) {
+    const visibilityInput: VisibilityInput = {
+      state: mode,
+      layers: (layerVisibility ?? {}) as SceneLayerToggles,
+      opts: {
+        proposedHouse,
+        poleBarn: layerVisibility?.polebarn !== false,
+      },
+    };
+    const allowed = new Set(visibleFeatureIds(visibilityInput));
+
+    const setVisByFeature = (obj: THREE.Object3D) => {
+      const fid = obj.userData.featureId as string | undefined;
+      if (!fid) return;
+      obj.visible = allowed.has(fid);
+    };
+
+    const applySolarToMesh = (mesh: THREE.Mesh) => {
+      const fid = mesh.userData.featureId as string;
+      if (fid === "POLE_BARN" && mesh.visible && solarActive) {
         (mesh.material as THREE.MeshStandardMaterial).emissive = new THREE.Color(SEMANTIC.solar);
         (mesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.12;
-      } else if (role === "poleitem") {
+      } else if (fid === "POLE_BARN") {
         (mesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0;
       }
-    });
+    };
 
+    g.bldMeshes.forEach((mesh) => {
+      setVisByFeature(mesh);
+      applySolarToMesh(mesh);
+    });
     g.onshapeMeshes.forEach((mesh) => {
-      const layer = mesh.userData.layer as string;
-      if (layer === "prop") mesh.visible = showProp;
-      else if (layer === "pole") mesh.visible = mode === "current" && poleOn;
-      else if (layer === "pump") mesh.visible = pumpOn;
+      setVisByFeature(mesh);
+      applySolarToMesh(mesh);
     });
-
+    g.surfMeshes.forEach(setVisByFeature);
     g.trees.forEach((t) => {
-      const removed = FUTURE_REMOVED_TREE_IDS.has(t.name);
-      if (mode === "future" && removed) t.visible = false;
-      else {
-        t.visible = true;
+      setVisByFeature(t);
+      if (t.visible) {
         t.traverse((ch) => {
           if (ch instanceof THREE.Mesh && (ch.material as THREE.MeshStandardMaterial).opacity !== undefined) {
             const m = ch.material as THREE.MeshStandardMaterial;
@@ -584,23 +619,16 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
         });
       }
     });
-
-    if (g.drives) g.drives.visible = drivesOn;
-    g.surfMeshes.forEach((m) => {
-      m.visible = drivesOn;
-    });
+    if (g.drives) setVisByFeature(g.drives);
+    if (g.contours) setVisByFeature(g.contours);
+    if (g.parcels) setVisByFeature(g.parcels);
+    if (g.terrain) g.terrain.visible = true;
 
     if (mount) {
-      const visible3d: string[] = [];
-      if (g.onshapeMeshes.some((m) => m.userData.layer === "pole" && m.visible)) visible3d.push("POLE");
-      if (g.onshapeMeshes.some((m) => m.userData.layer === "pump" && m.visible)) visible3d.push("PUMP_HOUSE");
-      if (g.bldMeshes.some((m) => m.userData.role === "poleitem" && m.visible)) {
-        visible3d.push("POLE_BARN", "POLE_BARN_ROOF");
-      }
-      mount.dataset.visiblePlanFeatures = visible3d.join(",");
+      mount.dataset.visiblePlanFeatures = collectVisibleFromScene(g).join(",");
       mount.dataset.propertyState = mode;
     }
-  }, [mode, proposedHouse, solarActive, drivesOn, layerVisibility?.pole, layerVisibility?.polebarn, layerVisibility?.pumphouse]);
+  }, [mode, proposedHouse, solarActive, layerVisibility, collectVisibleFromScene]);
 
   useEffect(() => {
     const g = groupsRef.current;
