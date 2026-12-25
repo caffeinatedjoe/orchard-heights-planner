@@ -1,7 +1,13 @@
 import layers3d from "./raw/layers3d.json";
-import onshape from "./raw/onshape.json";
 import type { MapFeature, PropertyStateMode } from "./propertyState";
 import { BASE_FEATURES, FUTURE_REMOVED_TREE_IDS, isTreeFeature } from "./propertyState";
+import {
+  FOOTPRINT_3D_FROM_2D_IDS,
+  NEIGHBOR_BLD_INDICES,
+  DRAPE_LINE_2D_IDS,
+  SURF_KEY_TO_FEATURE,
+  bldIndexFeatureId,
+} from "../lib/meshMapping";
 
 export type SceneFeatureKind =
   | "tree"
@@ -45,8 +51,10 @@ export type Mesh3dRef =
   | { kind: "bld"; index: number }
   | { kind: "onshape"; layer: "pump" | "pole" | "prop"; index: number }
   | { kind: "surf"; key: string }
-  | { kind: "drives" }
-  | { kind: "tree"; id: string };
+  | { kind: "tree"; id: string }
+  | { kind: "footprint2d" }
+  | { kind: "parcelLine" }
+  | { kind: "bufferLine"; which: 6 | 20 };
 
 export type SceneFeature = {
   id: string;
@@ -59,18 +67,7 @@ export type SceneFeature = {
   mesh3d?: Mesh3dRef[];
   /** When true in Future, hidden if proposed house is shown (existing house footprint). */
   hideWhenProposedHouse?: boolean;
-  /** 2D-only (annotations, aerial). */
-  view2dOnly?: boolean;
-  /** 3D-only mesh feature without 2D geometry. */
-  view3dOnly?: boolean;
 };
-
-/** 3D export is ~(-62, -60) ft vs 2D; Onshape "pole" layer is the 40×80 pole barn. */
-const OUTBUILDING_BLDS = [16, 17, 18] as const;
-const UTILITY_POLE_BLD = 30;
-
-const NEIGHBOR_BLDS = [0, 1, 2, 3, 4, 5, 6] as const;
-const EXISTING_HOUSE_BLDS = [7, 8, 9, 19, 20, 21, 22, 23] as const;
 
 function mapStructureStates(f: MapFeature): PropertyStateMode[] {
   switch (f.layer) {
@@ -118,15 +115,17 @@ function buildSceneFeatures(): SceneFeature[] {
     });
   }
 
-  out.push({
-    id: "NEIGHBORS_3D",
-    kind: "neighbor_bld",
-    layer: "neighbor",
-    states: ["current", "future"],
-    layerToggle: "buildings",
-    view3dOnly: true,
-    mesh3d: NEIGHBOR_BLDS.map((index) => ({ kind: "bld" as const, index })),
-  });
+  for (const i of NEIGHBOR_BLD_INDICES) {
+    out.push({
+      id: `NEIGHBOR_BLD_${i}`,
+      kind: "neighbor_bld",
+      layer: "neighbor",
+      states: ["current", "future"],
+      layerToggle: "buildings",
+      mapFeatureId: `NEIGHBOR_BLD_${i}`,
+      mesh3d: [{ kind: "bld", index: i }],
+    });
+  }
 
   out.push({
     id: "PROPOSED_HOUSE",
@@ -134,18 +133,13 @@ function buildSceneFeatures(): SceneFeature[] {
     layer: "proposed_house",
     states: ["future"],
     layerToggle: "buildings",
-    view3dOnly: true,
+    mapFeatureId: "PROPOSED_HOUSE",
     mesh3d: [{ kind: "onshape", layer: "prop", index: 0 }],
   });
 
   const poleBarnFeat = out.find((x) => x.id === "POLE_BARN");
   if (poleBarnFeat) {
     poleBarnFeat.mesh3d = [{ kind: "onshape", layer: "pole", index: 0 }];
-  }
-
-  const outbuilding = out.find((x) => x.id === "OUTBUILDING_RED_ROOF");
-  if (outbuilding) {
-    outbuilding.mesh3d = OUTBUILDING_BLDS.map((index) => ({ kind: "bld" as const, index }));
   }
 
   const pumpFeat = out.find((x) => x.id === "PUMP_HOUSE");
@@ -156,18 +150,17 @@ function buildSceneFeatures(): SceneFeature[] {
     ];
   }
 
-  const poleFeat = out.find((x) => x.id === "POLE");
-  if (poleFeat) {
-    poleFeat.mesh3d = [{ kind: "bld", index: UTILITY_POLE_BLD }];
+  for (let index = 0; index < layers3d.blds.length; index++) {
+    const verts = layers3d.blds[index][2] as number[];
+    if (!verts?.length) continue;
+    const fid = bldIndexFeatureId(index);
+    const feat = out.find((x) => x.id === fid);
+    if (feat) feat.mesh3d = [...(feat.mesh3d ?? []), { kind: "bld" as const, index }];
   }
 
-  for (const i of EXISTING_HOUSE_BLDS) {
-    const row = layers3d.blds[i];
-    if (!row || !(row[2] as number[]).length) continue;
-    const target =
-      i <= 9 ? "HOUSE_MAIN" : "HOUSE_SW_WING";
-    const feat = out.find((x) => x.id === target);
-    if (feat) feat.mesh3d = [...(feat.mesh3d ?? []), { kind: "bld", index: i }];
+  for (const id of FOOTPRINT_3D_FROM_2D_IDS) {
+    const feat = out.find((x) => x.id === id);
+    if (feat) feat.mesh3d = [...(feat.mesh3d ?? []), { kind: "footprint2d" as const }];
   }
 
   for (const row of layers3d.trees as [string, number, number, number, number, number, number][]) {
@@ -176,13 +169,24 @@ function buildSceneFeatures(): SceneFeature[] {
     if (feat) feat.mesh3d = [{ kind: "tree", id }];
   }
 
+  for (const [key, featureId] of Object.entries(SURF_KEY_TO_FEATURE)) {
+    const feat = out.find((x) => x.id === featureId);
+    if (feat) feat.mesh3d = [...(feat.mesh3d ?? []), { kind: "surf" as const, key }];
+  }
+
+  for (const lineId of DRAPE_LINE_2D_IDS) {
+    const feat = out.find((x) => x.id === lineId);
+    if (feat) feat.mesh3d = [...(feat.mesh3d ?? []), { kind: "parcelLine" as const }];
+  }
+
   out.push({
     id: "BUFFER_6FT",
     kind: "buffer",
     layer: "buffer",
     states: ["future"],
     layerToggle: "buffer6",
-    view2dOnly: true,
+    mapFeatureId: "BUFFER_6FT",
+    mesh3d: [{ kind: "bufferLine", which: 6 }],
   });
   out.push({
     id: "BUFFER_20FT",
@@ -190,7 +194,8 @@ function buildSceneFeatures(): SceneFeature[] {
     layer: "buffer",
     states: ["future"],
     layerToggle: "buffer20",
-    view2dOnly: true,
+    mapFeatureId: "BUFFER_20FT",
+    mesh3d: [{ kind: "bufferLine", which: 20 }],
   });
 
   out.push({
@@ -199,45 +204,6 @@ function buildSceneFeatures(): SceneFeature[] {
     layer: "contours",
     states: ["current", "future"],
     layerToggle: "contours",
-  });
-
-  out.push({
-    id: "TERRAIN_SURFACE",
-    kind: "terrain",
-    layer: "terrain",
-    states: ["current", "future"],
-    view3dOnly: true,
-  });
-
-  for (const [key] of layers3d.surf as [string, number[], number[]][]) {
-    out.push({
-      id: `SURF_${key}`,
-      kind: "drive",
-      layer: "surf",
-      states: ["current", "future"],
-      layerToggle: "driveway",
-      view3dOnly: true,
-      mesh3d: [{ kind: "surf", key }],
-    });
-  }
-
-  out.push({
-    id: "DRIVES_MESH_3D",
-    kind: "drive",
-    layer: "driveway",
-    states: ["current", "future"],
-    layerToggle: "driveway",
-    view3dOnly: true,
-    mesh3d: [{ kind: "drives" }],
-  });
-
-  out.push({
-    id: "PARCELS_MESH_3D",
-    kind: "parcel",
-    layer: "parcels",
-    states: ["current", "future"],
-    layerToggle: "parcels",
-    view3dOnly: true,
   });
 
   return out;
@@ -276,13 +242,7 @@ export function visibleFeatureIds(input: VisibilityInput): string[] {
 
 /** Feature id for a BLDS mesh index. */
 export function bldMeshFeatureId(index: number): string {
-  if (NEIGHBOR_BLDS.includes(index as (typeof NEIGHBOR_BLDS)[number])) return "NEIGHBORS_3D";
-  if (OUTBUILDING_BLDS.includes(index as (typeof OUTBUILDING_BLDS)[number])) return "OUTBUILDING_RED_ROOF";
-  if (index === UTILITY_POLE_BLD) return "POLE";
-  if (EXISTING_HOUSE_BLDS.includes(index as (typeof EXISTING_HOUSE_BLDS)[number])) {
-    return index <= 9 ? "HOUSE_MAIN" : "HOUSE_SW_WING";
-  }
-  return `BLD_UNMAPPED_${index}`;
+  return bldIndexFeatureId(index);
 }
 
 /** Onshape layer name `pole` is the pole barn volume (not the utility pole). */
@@ -292,25 +252,3 @@ export function onshapeMeshFeatureId(layer: "pump" | "pole" | "prop", index: num
   if (layer === "prop") return "PROPOSED_HOUSE";
   return `ONSHAPE_${layer}_${index}`;
 }
-
-function participatesInParity(feature: SceneFeature): boolean {
-  if (feature.view2dOnly || feature.view3dOnly) return false;
-  const has2d = Boolean(feature.mapFeatureId) || feature.id === "CONTOURS";
-  const has3d =
-    Boolean(feature.mesh3d?.length) || feature.id === "CONTOURS" || feature.kind === "tree" || feature.kind === "neighbor_tree";
-  return has2d && has3d;
-}
-
-/** IDs that participate in 2D↔3D visibility parity checks. */
-export function parityFeatureIds(ids: string[]): string[] {
-  return ids.filter((id) => {
-    const f = SCENE_FEATURE_BY_ID.get(id);
-    return f && participatesInParity(f);
-  });
-}
-
-export const ONSHAPE_DATA = onshape as {
-  pump: [number[], number[]][];
-  pole: [number[], number[]][];
-  prop: [number[], number[]][];
-};
