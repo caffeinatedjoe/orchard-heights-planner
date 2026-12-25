@@ -45,6 +45,7 @@ import {
   mapToSvgY,
   worldGroupTransform,
 } from "../../lib/coordFrame";
+import { DERIVED_MAP_POLYS, type DerivedMapPoly } from "../../lib/meshMapping";
 
 export type MapTool = "pen" | "pin" | "select" | "hand" | "measure" | "edit-shape";
 
@@ -126,6 +127,8 @@ const ORDER: Record<string, number> = {
   pole: 9,
   trees: 20,
   neighbor_trees: 25,
+  neighbor: 14,
+  proposed_house: 16,
 };
 
 type View = MapViewState;
@@ -268,6 +271,11 @@ export function MapView2D({
     );
   }, [visibilityInput]);
 
+  const derivedPolys = useMemo(() => {
+    const allowed = new Set(visibleFeatureIds(visibilityInput));
+    return DERIVED_MAP_POLYS.filter((p) => allowed.has(p.id));
+  }, [visibilityInput]);
+
   const [renderedVisibleIds, setRenderedVisibleIds] = useState<string>("");
 
   const syncVisibleFeatureDataset = useCallback(() => {
@@ -289,7 +297,7 @@ export function MapView2D({
 
   useLayoutEffect(() => {
     syncVisibleFeatureDataset();
-  }, [baseFeatures, mode, show, solarActive, syncVisibleFeatureDataset]);
+  }, [baseFeatures, derivedPolys, mode, show, solarActive, syncVisibleFeatureDataset]);
 
   const showLayer = (layer: string): boolean => {
     if (layer === "trees") return layerOn(show, "trees", true);
@@ -300,6 +308,7 @@ export function MapView2D({
     if (layer === "pole") return layerOn(show, "pole", true);
     if (layer === "driveway" || layer === "easement" || layer === "ditch") return layerOn(show, "driveway", true);
     if (layer === "house" || layer === "garage" || layer === "outbuilding") return layerOn(show, "buildings", true);
+    if (layer === "neighbor" || layer === "proposed_house") return layerOn(show, "buildings", true);
     return true;
   };
 
@@ -740,6 +749,29 @@ export function MapView2D({
     );
   };
 
+  const renderDerivedPoly = (p: DerivedMapPoly) => {
+    if (!showLayer(p.layer)) return null;
+    const sceneFeat = SCENE_FEATURE_BY_ID.get(p.id);
+    if (sceneFeat && !featureVisibleInScene(sceneFeat, visibilityInput)) return null;
+    const d = `M${p.pts.map((pt) => `${pt[0]} ${sy(pt[1])}`).join("L")}Z`;
+    const isNeighbor = p.layer === "neighbor";
+    const isProp = p.id === "PROPOSED_HOUSE";
+    return (
+      <path
+        key={p.id}
+        data-id={p.id}
+        data-feature-id={p.id}
+        d={d}
+        fill={isNeighbor ? "#8a8f98" : isProp ? SEMANTIC.futureAdd : STRUCTURE_COLORS.house}
+        fillOpacity={isNeighbor ? 0.32 : 0.42}
+        stroke={isNeighbor ? "#6b7280" : "#ffffff"}
+        strokeWidth={px(1.4)}
+        pointerEvents={isNeighbor ? "none" : undefined}
+        style={{ cursor: browseMode && tool === "select" && !isNeighbor ? "pointer" : undefined }}
+      />
+    );
+  };
+
   const renderBuffers = () => {
     if (mode === "current" || !poleBarn) return null;
     const buf6 = SCENE_FEATURE_BY_ID.get("BUFFER_6FT");
@@ -865,7 +897,9 @@ export function MapView2D({
   const mapBody = (
     <>
       {renderContours(aerialOn)}
+      {derivedPolys.filter((p) => p.layer === "neighbor").map((p) => renderDerivedPoly(p))}
       {baseFeatures.map((f) => renderFeature(f))}
+      {derivedPolys.filter((p) => p.layer !== "neighbor").map((p) => renderDerivedPoly(p))}
       {renderBuffers()}
       {mode !== "current" ? renderSolarFields() : null}
       {mode !== "current" ? renderAnnotations() : null}

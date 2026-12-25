@@ -11,9 +11,9 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import contours2d from "../../data/raw/contours2d.json";
 import layers3d from "../../data/raw/layers3d.json";
-import terrainMeta from "../../data/raw/terrain.json";
 import onshape from "../../data/raw/onshape.json";
-import { SEMANTIC, type PropertyStateMode } from "../../data/propertyState";
+import base2d from "../../data/raw/base2d.json";
+import { SEMANTIC, STRUCTURE_COLORS, type PropertyStateMode } from "../../data/propertyState";
 import {
   bldMeshFeatureId,
   onshapeMeshFeatureId,
@@ -23,7 +23,16 @@ import {
 } from "../../data/sceneModel";
 import { arrivalCam, camPosition, camTarget, type Cam } from "../../lib/camera3d";
 import { clipSegmentToTerrain } from "../../lib/coordFrame";
-import { inPolyFt, meshFromFlat, ribbonVerts } from "../../lib/mesh3d";
+import {
+  FOOTPRINT_3D_FROM_2D_IDS,
+  DRAPE_LINE_2D_IDS,
+  SURF_KEY_TO_FEATURE,
+  buffer20Outline2d,
+  buffer6Outline2d,
+  drapedFootprintTris,
+  drapedLineLoopPositions,
+} from "../../lib/meshMapping";
+import { inPolyFt, meshFromFlat } from "../../lib/mesh3d";
 import type { LayerVisibility } from "../map/MapView2D";
 import {
   TERRAIN_CS,
@@ -199,10 +208,10 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
     bldMeshes: THREE.Mesh[];
     onshapeMeshes: THREE.Mesh[];
     surfMeshes: THREE.Mesh[];
+    footprintMeshes: THREE.Mesh[];
+    lineFeatures: THREE.LineSegments[];
     trees: THREE.Object3D[];
     contours: THREE.LineSegments | null;
-    parcels: THREE.Mesh | null;
-    drives: THREE.Mesh | null;
     terrain: THREE.Mesh | null;
   } | null>(null);
   const raycaster = useRef(new THREE.Raycaster());
@@ -315,7 +324,6 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
     terrainGeo.computeVertexNormals();
     const terrain = new THREE.Mesh(terrainGeo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
     terrain.name = "terrain-ground";
-    terrain.userData.featureId = "TERRAIN_SURFACE";
     scene.add(terrain);
 
     const contourPts: number[] = [];
@@ -355,16 +363,82 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
       mount.dataset.contourBbox = [cMinX, cMaxX, cMinZ, cMaxZ].map((n) => n.toFixed(1)).join(",");
     }
 
-    const outline = TERRAIN_OUTLINE as [number, number][];
-    const parcelVerts = ribbonVerts(outline, 3.8, 0.55, elevFn);
-    const parcels = meshFromFlat(parcelVerts, "#cc1a1a", exaggeration, {
-      polygonOffset: true,
-      liftZ: 0.4,
-      doubleSide: true,
-    });
-    parcels.name = "parcels";
-    parcels.userData.featureId = "PARCELS_MESH_3D";
-    scene.add(parcels);
+    const lineMat = () =>
+      new THREE.LineBasicMaterial({
+        color: 0xcc1a1a,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      });
+
+    const lineFeatures: THREE.LineSegments[] = [];
+    const toThree = (x: number, yMap: number, elev: number) => feetToThree(x, yMap, elev, exaggeration);
+
+    for (const lineId of DRAPE_LINE_2D_IDS) {
+      const feat = base2d.features.find((f) => f.id === lineId);
+      if (!feat?.pts) continue;
+      const lift = lineId === "POLE_BARN_ROOF" ? 0.55 : 0.45;
+      const pos = drapedLineLoopPositions(feat.pts as [number, number][], elevFn, lift, 3, toThree);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      const mat =
+        lineId === "POLE_BARN_ROOF"
+          ? new THREE.LineBasicMaterial({
+              color: 0xffffff,
+              transparent: true,
+              opacity: 0.85,
+              depthWrite: false,
+              polygonOffset: true,
+              polygonOffsetFactor: -3,
+              polygonOffsetUnits: -3,
+            })
+          : lineMat();
+      const lines = new THREE.LineSegments(geo, mat);
+      lines.userData.featureId = lineId;
+      scene.add(lines);
+      lineFeatures.push(lines);
+    }
+
+    for (const [id, outline] of [
+      ["BUFFER_6FT", buffer6Outline2d()] as const,
+      ["BUFFER_20FT", buffer20Outline2d()] as const,
+    ]) {
+      const pos = drapedLineLoopPositions(outline, elevFn, 0.42, 3, toThree);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      const bufMat = new THREE.LineBasicMaterial({
+        color: 0x00f0ff,
+        transparent: true,
+        opacity: id === "BUFFER_6FT" ? 1 : 0.75,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
+      });
+      const lines = new THREE.LineSegments(geo, bufMat);
+      lines.userData.featureId = id;
+      scene.add(lines);
+      lineFeatures.push(lines);
+    }
+
+    const footprintMeshes: THREE.Mesh[] = [];
+    for (const fid of FOOTPRINT_3D_FROM_2D_IDS) {
+      const feat = base2d.features.find((f) => f.id === fid);
+      if (!feat?.pts) continue;
+      const col = STRUCTURE_COLORS[fid === "GARAGE" ? "garage" : "house"] ?? "#ff6fae";
+      const tris = drapedFootprintTris(feat.pts as [number, number][], elevFn, 0.5);
+      const mesh = meshFromFlat(tris, col, exaggeration, {
+        polygonOffset: true,
+        doubleSide: true,
+        depthWrite: true,
+      });
+      mesh.userData.featureId = fid;
+      scene.add(mesh);
+      footprintMeshes.push(mesh);
+    }
 
     const surfMeshes = SURF.map(([key, col, v]) => {
       const mesh = meshFromFlat(v as number[], new THREE.Color(rgb01(col)[0], rgb01(col)[1], rgb01(col)[2]), exaggeration, {
@@ -373,7 +447,7 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
         dedupe: true,
         doubleSide: true,
       });
-      mesh.userData.featureId = `SURF_${key}`;
+      mesh.userData.featureId = SURF_KEY_TO_FEATURE[key] ?? `SURF_${key}`;
       return mesh;
     });
     const surfGroup = new THREE.Group();
@@ -383,17 +457,6 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
       surfGroup.add(m);
     });
     scene.add(surfGroup);
-
-    const drivesData = (terrainMeta.drives as [number, number][][]) ?? [];
-    const driveVerts = drivesData.flatMap((path) => ribbonVerts(path, 9, 0.5, elevFn));
-    const drives = meshFromFlat(driveVerts, "#5a534c", exaggeration, {
-      polygonOffset: true,
-      liftZ: 0.35,
-      doubleSide: true,
-    });
-    drives.name = "drives";
-    drives.userData.featureId = "DRIVES_MESH_3D";
-    scene.add(drives);
 
     const bldMeshes: THREE.Mesh[] = [];
     BLDS.forEach((row, i) => {
@@ -443,10 +506,10 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
       bldMeshes,
       onshapeMeshes,
       surfMeshes,
+      footprintMeshes,
+      lineFeatures,
       trees,
       contours,
-      parcels,
-      drives,
       terrain,
     };
 
@@ -561,10 +624,10 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
     g.bldMeshes.forEach(visit);
     g.onshapeMeshes.forEach(visit);
     g.surfMeshes.forEach(visit);
+    g.footprintMeshes.forEach(visit);
+    g.lineFeatures.forEach(visit);
     g.trees.forEach(visit);
-    if (g.drives) visit(g.drives);
     if (g.contours) visit(g.contours);
-    if (g.parcels) visit(g.parcels);
     return [...visible].sort();
   }, []);
 
@@ -608,6 +671,8 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
       applySolarToMesh(mesh);
     });
     g.surfMeshes.forEach(setVisByFeature);
+    g.footprintMeshes.forEach(setVisByFeature);
+    g.lineFeatures.forEach(setVisByFeature);
     g.trees.forEach((t) => {
       setVisByFeature(t);
       if (t.visible) {
@@ -619,9 +684,7 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
         });
       }
     });
-    if (g.drives) setVisByFeature(g.drives);
     if (g.contours) setVisByFeature(g.contours);
-    if (g.parcels) setVisByFeature(g.parcels);
     if (g.terrain) g.terrain.visible = true;
 
     if (mount) {

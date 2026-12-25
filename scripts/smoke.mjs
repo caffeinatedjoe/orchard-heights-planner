@@ -1,39 +1,6 @@
 import { chromium, devices } from "playwright";
 import fs from "fs";
 import path from "path";
-import layers3d from "../src/data/raw/layers3d.json" with { type: "json" };
-
-const VIEW_2D_ONLY = new Set(["BUFFER_6FT", "BUFFER_20FT"]);
-const VIEW_3D_ONLY = new Set([
-  "NEIGHBORS_3D",
-  "PROPOSED_HOUSE",
-  "TERRAIN_SURFACE",
-  "PARCELS_MESH_3D",
-  "DRIVES_MESH_3D",
-]);
-const HAS_MESH3D = new Set([
-  "POLE_BARN",
-  "POLE",
-  "OUTBUILDING_RED_ROOF",
-  "PUMP_HOUSE",
-  "HOUSE_MAIN",
-  "HOUSE_SW_WING",
-  "CONTOURS",
-  ...layers3d.trees.map((row) => row[0]),
-]);
-
-/** Same rules as sceneModel.parityFeatureIds (2D∩3D geometry). */
-function parityFeatureIds(ids) {
-  return ids
-    .filter((id) => {
-      if (VIEW_2D_ONLY.has(id) || VIEW_3D_ONLY.has(id) || id.startsWith("SURF_") || id.startsWith("BLD_UNMAPPED"))
-        return false;
-      if (id.startsWith("T-") || id === "CONTOURS") return true;
-      return HAS_MESH3D.has(id);
-    })
-    .sort();
-}
-
 const host = (process.env.PREVIEW_HOST || "http://127.0.0.1:4173").replace(/\/$/, "");
 const appBase = process.env.APP_BASE_PATH || "/orchard-heights-planner/";
 const pathSeg = appBase.startsWith("/") ? appBase : `/${appBase}`;
@@ -192,7 +159,6 @@ async function readVisiblePlanFeatures(page, view = "2d") {
 
 function assertPlanFeatureSet(ids, mode, label, view) {
   const has = (id) => ids.includes(id);
-  const is3d = view === "3D";
   if (mode === "current") {
     if (has("POLE_BARN")) throw new Error(`[${label}] ${view} current: POLE_BARN should be hidden, got ${ids.join(",")}`);
     if (has("POLE_BARN_ROOF"))
@@ -201,18 +167,18 @@ function assertPlanFeatureSet(ids, mode, label, view) {
     if (!has("POLE")) throw new Error(`[${label}] ${view} current: missing utility pole`);
   } else {
     if (!has("POLE_BARN")) throw new Error(`[${label}] ${view} future: missing POLE_BARN (3D: onshape pole mesh)`);
-    if (!is3d && !has("POLE_BARN_ROOF")) throw new Error(`[${label}] ${view} future: missing POLE_BARN_ROOF`);
+    if (!has("POLE_BARN_ROOF")) throw new Error(`[${label}] ${view} future: missing POLE_BARN_ROOF`);
     if (!has("PUMP_HOUSE")) throw new Error(`[${label}] ${view} future: missing pump house`);
     if (has("POLE")) throw new Error(`[${label}] ${view} future: utility pole should be hidden`);
   }
 }
 
 function assert2D3DVisibleParity(ids2d, ids3d, label, mode) {
-  const p2 = parityFeatureIds(ids2d);
-  const p3 = parityFeatureIds(ids3d);
-  if (p2.length !== p3.length || p2.some((id, i) => id !== p3[i])) {
+  if (ids2d.length !== ids3d.length || ids2d.some((id, i) => id !== ids3d[i])) {
+    const only2d = ids2d.filter((id) => !ids3d.includes(id));
+    const only3d = ids3d.filter((id) => !ids2d.includes(id));
     throw new Error(
-      `[${label}] ${mode}: 2D/3D parity-visible mismatch\n2D(${p2.length}): ${p2.join(",")}\n3D(${p3.length}): ${p3.join(",")}`,
+      `[${label}] ${mode}: 2D/3D rendered id mismatch\nonly 2D (${only2d.length}): ${only2d.join(",") || "—"}\nonly 3D (${only3d.length}): ${only3d.join(",") || "—"}\n2D(${ids2d.length}): ${ids2d.join(",")}\n3D(${ids3d.length}): ${ids3d.join(",")}`,
     );
   }
 }
