@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -17,13 +18,16 @@ import {
   SEMANTIC,
   STRUCTURE_COLORS,
   TREE_COLORS,
-  featureVisibleInMode,
-  trackedPlanFeatureIds,
-  isTreeFeature,
-  treeVisibleInMode,
   type MapFeature,
   type PropertyStateMode,
 } from "../../data/propertyState";
+import {
+  SCENE_FEATURE_BY_ID,
+  featureVisibleInScene,
+  parityFeatureIds,
+  visibleFeatureIds,
+  type SceneLayerToggles,
+} from "../../data/sceneModel";
 import { loadSolarData, type SolarBundle } from "../../data/solarData";
 import {
   hasHandle,
@@ -249,21 +253,45 @@ export function MapView2D({
 
   const opts = useMemo(() => ({ proposedHouse, poleBarn }), [proposedHouse, poleBarn]);
 
+  const visibilityInput = useMemo(
+    () => ({
+      state: mode,
+      layers: show as SceneLayerToggles,
+      opts,
+    }),
+    [mode, show, opts],
+  );
+
   const baseFeatures = useMemo(() => {
-    return BASE_FEATURES.filter((f) => featureVisibleInMode(f, mode, opts)).sort(
+    const allowed = new Set(visibleFeatureIds(visibilityInput));
+    return BASE_FEATURES.filter((f) => allowed.has(f.id)).sort(
       (a, b) => (ORDER[a.layer] ?? (a.geom === "poly" ? 8 : 20)) - (ORDER[b.layer] ?? (b.geom === "poly" ? 8 : 20)),
     );
-  }, [mode, opts]);
+  }, [visibilityInput]);
 
-  const visiblePlanIds = useMemo(
-    () =>
-      trackedPlanFeatureIds(mode, opts, {
-        pole: show.pole,
-        polebarn: show.polebarn,
-        pumphouse: show.pumphouse,
-      }),
-    [mode, opts, show.pole, show.polebarn, show.pumphouse],
-  );
+  const [renderedVisibleIds, setRenderedVisibleIds] = useState<string>("");
+
+  const syncVisibleFeatureDataset = useCallback(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const ids = new Set<string>();
+    for (const el of svg.querySelectorAll("[data-feature-id]")) {
+      const id = el.getAttribute("data-feature-id");
+      if (!id) continue;
+      const htmlEl = el as HTMLElement | SVGElement;
+      const st = getComputedStyle(htmlEl);
+      if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) continue;
+      const rect = htmlEl.getBoundingClientRect?.();
+      if (rect && rect.width === 0 && rect.height === 0 && htmlEl.tagName !== "g") continue;
+      ids.add(id);
+    }
+    const sorted = parityFeatureIds([...ids].sort());
+    setRenderedVisibleIds(sorted.join(","));
+  }, []);
+
+  useLayoutEffect(() => {
+    syncVisibleFeatureDataset();
+  }, [baseFeatures, mode, show, solarActive, syncVisibleFeatureDataset]);
 
   const showLayer = (layer: string): boolean => {
     if (layer === "trees") return layerOn(show, "trees", true);
@@ -607,8 +635,10 @@ export function MapView2D({
     `M${x0} ${sy(y0)}H${x1}V${sy(y1)}H${x0}Z`;
 
   const renderContours = (aerialOn: boolean) =>
-    layerOn(show, "contours", true)
-      ? CONTOURS.map((c, i) => {
+    layerOn(show, "contours", true) &&
+    featureVisibleInScene(SCENE_FEATURE_BY_ID.get("CONTOURS")!, visibilityInput) ? (
+      <g data-feature-id="CONTOURS" pointerEvents="none">
+        {CONTOURS.map((c, i) => {
           const pts: string[] = [];
           for (let j = 0; j + 1 < c[2].length; j += 2) pts.push(`${c[2][j]} ${sy(c[2][j + 1])}`);
           return (
@@ -619,16 +649,16 @@ export function MapView2D({
               stroke={aerialOn ? (c[1] ? "#ffe08a" : "#fff3c4") : c[1] ? "#9a7b2f" : "#b89a55"}
               strokeOpacity={aerialOn ? (c[1] ? 0.85 : 0.5) : 0.9}
               strokeWidth={px(c[1] ? 1.6 : 0.8)}
-              pointerEvents="none"
             />
           );
-        })
-      : null;
+        })}
+      </g>
+    ) : null;
 
   const renderFeature = (f: MapFeature) => {
     if (!showLayer(f.layer)) return null;
-    const treeVis = isTreeFeature(f) ? treeVisibleInMode(f.id, mode) : "show";
-    if (treeVis === "hide") return null;
+    const sceneFeat = SCENE_FEATURE_BY_ID.get(f.id);
+    if (sceneFeat && !featureVisibleInScene(sceneFeat, visibilityInput)) return null;
 
     let c = featureColor(f);
     let stroke = c;
@@ -648,6 +678,7 @@ export function MapView2D({
           <path
             key={f.id}
             data-id={f.id}
+            data-feature-id={f.id}
             d={d}
             fill={solarActive ? SEMANTIC.solar : "none"}
             fillOpacity={solarActive ? 0.35 : 0}
@@ -663,6 +694,7 @@ export function MapView2D({
           <path
             key={f.id}
             data-id={f.id}
+            data-feature-id={f.id}
             d={d}
             fill={c}
             fillOpacity={0.55}
@@ -676,6 +708,7 @@ export function MapView2D({
         <path
           key={f.id}
           data-id={f.id}
+          data-feature-id={f.id}
           d={d}
           fill={line ? "none" : c}
           fillOpacity={line ? 0 : fillOpacity}
@@ -691,7 +724,7 @@ export function MapView2D({
 
     if (f.type === "utility pole") {
       return (
-        <g key={f.id} data-id={f.id} style={{ cursor: browseMode && tool === "select" ? "grab" : tool === "select" ? "pointer" : undefined }}>
+        <g key={f.id} data-id={f.id} data-feature-id={f.id} style={{ cursor: browseMode && tool === "select" ? "grab" : tool === "select" ? "pointer" : undefined }}>
           <rect x={x - px(6)} y={y - px(6)} width={px(12)} height={px(12)} fill="#fff" stroke={c} strokeWidth={px(2)} />
         </g>
       );
@@ -700,7 +733,7 @@ export function MapView2D({
     const tc = TREE_COLORS[f.type] ?? c;
     const isSel = f.id === sel;
     return (
-      <g key={f.id} data-id={f.id} style={{ cursor: browseMode && tool === "select" ? "grab" : tool === "select" ? "pointer" : undefined }}>
+      <g key={f.id} data-id={f.id} data-feature-id={f.id} style={{ cursor: browseMode && tool === "select" ? "grab" : tool === "select" ? "pointer" : undefined }}>
         {layerOn(show, "crowns", false) && f.dia ? (
           <circle cx={x} cy={y} r={f.dia / 2} fill={tc} fillOpacity={0.12} stroke={tc} strokeWidth={px(1)} />
         ) : null}
@@ -709,12 +742,16 @@ export function MapView2D({
     );
   };
 
-  const renderBuffers = () =>
-    mode !== "current" && poleBarn ? (
+  const renderBuffers = () => {
+    if (mode === "current" || !poleBarn) return null;
+    const buf6 = SCENE_FEATURE_BY_ID.get("BUFFER_6FT");
+    const buf20 = SCENE_FEATURE_BY_ID.get("BUFFER_20FT");
+    return (
       <>
-        {layerOn(show, "buffer6", true) ? (
+        {buf6 && layerOn(show, "buffer6", true) && featureVisibleInScene(buf6, visibilityInput) ? (
           <path
             data-buffer="6"
+            data-feature-id="BUFFER_6FT"
             d={rectD(POLE_SLAB.x0 - 6, POLE_SLAB.x1 + 6, POLE_SLAB.y0 - 6, POLE_SLAB.y1 + 6)}
             fill="none"
             stroke="#00f0ff"
@@ -723,9 +760,10 @@ export function MapView2D({
             pointerEvents="none"
           />
         ) : null}
-        {layerOn(show, "buffer20", false) ? (
+        {buf20 && layerOn(show, "buffer20", false) && featureVisibleInScene(buf20, visibilityInput) ? (
           <path
             data-buffer="20"
+            data-feature-id="BUFFER_20FT"
             d={rectD(POLE_SLAB.x0 - 20, POLE_SLAB.x1 + 20, POLE_SLAB.y0 - 20, POLE_SLAB.y1 + 20)}
             fill="none"
             stroke="#00f0ff"
@@ -736,7 +774,8 @@ export function MapView2D({
           />
         ) : null}
       </>
-    ) : null;
+    );
+  };
 
   const renderSolarFields = () => {
     if (!solarActive || !solar?.field?.cands) return null;
@@ -842,7 +881,7 @@ export function MapView2D({
       <svg
         ref={svgRef}
         data-map
-        data-visible-plan-features={visiblePlanIds.join(",")}
+        data-visible-plan-features={renderedVisibleIds}
         data-property-state={mode}
         width="100%"
         height="100%"

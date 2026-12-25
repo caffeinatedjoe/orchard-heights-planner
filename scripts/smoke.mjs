@@ -148,27 +148,37 @@ async function assertCoordFrame(page, label) {
   await assertCoord3D(page, label);
 }
 
-/** Plan-state visibility (2D data-visible-plan-features / 3D terrain dataset). */
+/** Plan-state visibility (2D/3D data-visible-plan-features — rendered feature ids). */
 async function readVisiblePlanFeatures(page, view = "2d") {
   return page.evaluate((v) => {
     const el =
       v === "3d" ? document.querySelector("[data-terrain-view]") : document.querySelector("[data-map]");
     const raw = el?.getAttribute("data-visible-plan-features") ?? "";
-    return raw ? raw.split(",").filter(Boolean) : [];
+    return raw ? raw.split(",").filter(Boolean).sort() : [];
   }, view);
 }
 
 function assertPlanFeatureSet(ids, mode, label, view) {
   const has = (id) => ids.includes(id);
-  const barnVisible = has("POLE_BARN") || has("POLE_BARN_ROOF");
   if (mode === "current") {
-    if (barnVisible) throw new Error(`[${label}] ${view} current: pole barn should be hidden, got ${ids.join(",")}`);
+    if (has("POLE_BARN")) throw new Error(`[${label}] ${view} current: POLE_BARN should be hidden, got ${ids.join(",")}`);
+    if (has("POLE_BARN_ROOF"))
+      throw new Error(`[${label}] ${view} current: POLE_BARN_ROOF should be hidden, got ${ids.join(",")}`);
     if (!has("PUMP_HOUSE")) throw new Error(`[${label}] ${view} current: missing pump house`);
     if (!has("POLE")) throw new Error(`[${label}] ${view} current: missing utility pole`);
   } else {
-    if (!barnVisible) throw new Error(`[${label}] ${view} future: missing pole barn`);
+    if (!has("POLE_BARN")) throw new Error(`[${label}] ${view} future: missing POLE_BARN`);
+    if (!has("POLE_BARN_ROOF")) throw new Error(`[${label}] ${view} future: missing POLE_BARN_ROOF`);
     if (!has("PUMP_HOUSE")) throw new Error(`[${label}] ${view} future: missing pump house`);
     if (has("POLE")) throw new Error(`[${label}] ${view} future: utility pole should be hidden`);
+  }
+}
+
+function assert2D3DVisibleParity(ids2d, ids3d, label, mode) {
+  if (ids2d.length !== ids3d.length || ids2d.some((id, i) => id !== ids3d[i])) {
+    throw new Error(
+      `[${label}] ${mode}: 2D/3D visible feature mismatch\n2D(${ids2d.length}): ${ids2d.join(",")}\n3D(${ids3d.length}): ${ids3d.join(",")}`,
+    );
   }
 }
 
@@ -186,6 +196,7 @@ async function assertPlanStates2D(page, label) {
       mode,
       { timeout: 5000 },
     );
+    await page.waitForTimeout(200);
     const vbBefore = await page.getAttribute("[data-map]", "viewBox");
     const ids = await readVisiblePlanFeatures(page, "2d");
     assertPlanFeatureSet(ids, mode, label, "2D");
@@ -206,6 +217,67 @@ async function assertPlanStates3D(page, label) {
     await page.waitForTimeout(400);
     const ids = await readVisiblePlanFeatures(page, "3d");
     assertPlanFeatureSet(ids, mode, label, "3D");
+  }
+}
+
+async function ensureMap2D(page) {
+  const map = page.locator("[data-map]");
+  if (await map.isVisible()) return;
+  const pill = page.locator(".view-2d3d-pill");
+  if (await pill.isVisible()) await pill.click();
+  await page.waitForSelector("[data-map]", { timeout: 30000 });
+}
+
+async function ensureMap3D(page) {
+  const terrain = page.locator("[data-terrain-view]");
+  if (await terrain.isVisible()) return;
+  const pill = page.locator(".view-2d3d-pill");
+  if (await pill.isVisible()) await pill.click();
+  await page.waitForSelector("[data-terrain-view]", { timeout: 30000 });
+  await assertTerrainReady(page, "ensure-3d");
+}
+
+/** Current/Future: compare sorted rendered feature ids in 2D vs 3D (split or sequential toggle). */
+async function assertPlanStates2DAnd3DParity(page, label, { simultaneous = false } = {}) {
+  for (const mode of ["current", "future"]) {
+    await page.click(`button:has-text("${mode === "current" ? "Current" : "Future"}")`);
+    await page.waitForTimeout(350);
+
+    let ids2d;
+    let ids3d;
+    if (simultaneous) {
+      await page.waitForFunction(
+        (m) =>
+          document.querySelector("[data-map]")?.getAttribute("data-property-state") === m &&
+          document.querySelector("[data-terrain-view]")?.getAttribute("data-property-state") === m,
+        mode,
+        { timeout: 8000 },
+      );
+      await page.waitForTimeout(400);
+      ids2d = await readVisiblePlanFeatures(page, "2d");
+      ids3d = await readVisiblePlanFeatures(page, "3d");
+    } else {
+      await ensureMap2D(page);
+      await page.waitForFunction(
+        (m) => document.querySelector("[data-map]")?.getAttribute("data-property-state") === m,
+        mode,
+        { timeout: 8000 },
+      );
+      await page.waitForTimeout(200);
+      ids2d = await readVisiblePlanFeatures(page, "2d");
+      await ensureMap3D(page);
+      await page.waitForFunction(
+        (m) => document.querySelector("[data-terrain-view]")?.getAttribute("data-property-state") === m,
+        mode,
+        { timeout: 8000 },
+      );
+      await page.waitForTimeout(400);
+      ids3d = await readVisiblePlanFeatures(page, "3d");
+    }
+
+    assertPlanFeatureSet(ids2d, mode, `${label}-parity`, "2D");
+    assertPlanFeatureSet(ids3d, mode, `${label}-parity`, "3D");
+    assert2D3DVisibleParity(ids2d, ids3d, label, mode);
   }
 }
 
@@ -481,6 +553,7 @@ async function exerciseMobile(page, label) {
   await page.waitForSelector('[data-terrain-view]', { timeout: 30000 });
   await assertTerrainReady(page, `${label}-3d`);
   await assertPlanStates3D(page, `${label}-plan-3d`);
+  await assertPlanStates2DAnd3DParity(page, `${label}-2d-3d-parity`);
   await assertSelection3D(page, `${label}-select-3d`);
   await assertStudioBackdrop(page, `${label}-3d-studio`);
   await dragMap(page, [cx, cy], [cx - 50, cy - 30]);
@@ -530,6 +603,7 @@ async function exerciseDesktop(page, label) {
     await split.click();
     await page.waitForSelector("[data-terrain-view]", { timeout: 30000 });
     await assertTerrainReady(page, `${label}-split`);
+    await assertPlanStates2DAnd3DParity(page, `${label}-split-parity`, { simultaneous: true });
     await assertCoord2D(page, `${label}-split-coords-2d`);
     await assertCoord3D(page, `${label}-split-coords-3d`);
     fs.mkdirSync(artifactsDir, { recursive: true });
