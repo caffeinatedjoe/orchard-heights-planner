@@ -65,15 +65,14 @@ export type SceneFeature = {
   view3dOnly?: boolean;
 };
 
-/** Pole barn 3D meshes (see PR — index 30 sits on barn footprint corner; 16–18 are body/trim by color). */
-const POLE_BARN_BODY_BLDS = [16] as const;
-const POLE_BARN_ROOF_BLDS = [17, 18, 30] as const;
+/** 3D export is ~(-62, -60) ft vs 2D; Onshape "pole" layer is the 40×80 pole barn. */
+const OUTBUILDING_BLDS = [16, 17, 18] as const;
+const UTILITY_POLE_BLD = 30;
 
 const NEIGHBOR_BLDS = [0, 1, 2, 3, 4, 5, 6] as const;
 const EXISTING_HOUSE_BLDS = [7, 8, 9, 19, 20, 21, 22, 23] as const;
 
 function mapStructureStates(f: MapFeature): PropertyStateMode[] {
-  if (f.id === "OUTBUILDING_RED_ROOF") return ["current"];
   switch (f.layer) {
     case "pole":
       return ["current"];
@@ -139,17 +138,14 @@ function buildSceneFeatures(): SceneFeature[] {
     mesh3d: [{ kind: "onshape", layer: "prop", index: 0 }],
   });
 
-  for (const i of POLE_BARN_BODY_BLDS) {
-    const existing = out.find((x) => x.id === "POLE_BARN");
-    if (existing) {
-      existing.mesh3d = [...(existing.mesh3d ?? []), { kind: "bld", index: i }];
-    }
+  const poleBarnFeat = out.find((x) => x.id === "POLE_BARN");
+  if (poleBarnFeat) {
+    poleBarnFeat.mesh3d = [{ kind: "onshape", layer: "pole", index: 0 }];
   }
-  for (const i of POLE_BARN_ROOF_BLDS) {
-    const existing = out.find((x) => x.id === "POLE_BARN_ROOF");
-    if (existing) {
-      existing.mesh3d = [...(existing.mesh3d ?? []), { kind: "bld", index: i }];
-    }
+
+  const outbuilding = out.find((x) => x.id === "OUTBUILDING_RED_ROOF");
+  if (outbuilding) {
+    outbuilding.mesh3d = OUTBUILDING_BLDS.map((index) => ({ kind: "bld" as const, index }));
   }
 
   const pumpFeat = out.find((x) => x.id === "PUMP_HOUSE");
@@ -162,7 +158,7 @@ function buildSceneFeatures(): SceneFeature[] {
 
   const poleFeat = out.find((x) => x.id === "POLE");
   if (poleFeat) {
-    poleFeat.mesh3d = [{ kind: "onshape", layer: "pole", index: 0 }];
+    poleFeat.mesh3d = [{ kind: "bld", index: UTILITY_POLE_BLD }];
   }
 
   for (const i of EXISTING_HOUSE_BLDS) {
@@ -281,17 +277,18 @@ export function visibleFeatureIds(input: VisibilityInput): string[] {
 /** Feature id for a BLDS mesh index. */
 export function bldMeshFeatureId(index: number): string {
   if (NEIGHBOR_BLDS.includes(index as (typeof NEIGHBOR_BLDS)[number])) return "NEIGHBORS_3D";
-  if (POLE_BARN_BODY_BLDS.includes(index as (typeof POLE_BARN_BODY_BLDS)[number])) return "POLE_BARN";
-  if (POLE_BARN_ROOF_BLDS.includes(index as (typeof POLE_BARN_ROOF_BLDS)[number])) return "POLE_BARN_ROOF";
+  if (OUTBUILDING_BLDS.includes(index as (typeof OUTBUILDING_BLDS)[number])) return "OUTBUILDING_RED_ROOF";
+  if (index === UTILITY_POLE_BLD) return "POLE";
   if (EXISTING_HOUSE_BLDS.includes(index as (typeof EXISTING_HOUSE_BLDS)[number])) {
     return index <= 9 ? "HOUSE_MAIN" : "HOUSE_SW_WING";
   }
   return `BLD_UNMAPPED_${index}`;
 }
 
+/** Onshape layer name `pole` is the pole barn volume (not the utility pole). */
 export function onshapeMeshFeatureId(layer: "pump" | "pole" | "prop", index: number): string {
   if (layer === "pump") return "PUMP_HOUSE";
-  if (layer === "pole") return "POLE";
+  if (layer === "pole") return "POLE_BARN";
   if (layer === "prop") return "PROPOSED_HOUSE";
   return `ONSHAPE_${layer}_${index}`;
 }

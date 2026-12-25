@@ -17,6 +17,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install chromium --with-deps
       - run: npm run build
+      - run: npm run verify:mapping
       - run: npm run preview -- --host 127.0.0.1 --port 4173 &
       - name: Smoke tests (GitHub Pages subpath)
         run: npx wait-on http://127.0.0.1:4173/orchard-heights-planner/ && npm run smoke

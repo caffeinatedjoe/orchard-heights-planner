@@ -17,7 +17,6 @@ import { SEMANTIC, type PropertyStateMode } from "../../data/propertyState";
 import {
   bldMeshFeatureId,
   onshapeMeshFeatureId,
-  parityFeatureIds,
   visibleFeatureIds,
   type SceneLayerToggles,
   type VisibilityInput,
@@ -566,7 +565,7 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
     if (g.drives) visit(g.drives);
     if (g.contours) visit(g.contours);
     if (g.parcels) visit(g.parcels);
-    return parityFeatureIds([...visible].sort());
+    return [...visible].sort();
   }, []);
 
   useEffect(() => {
@@ -590,17 +589,24 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
       obj.visible = allowed.has(fid);
     };
 
-    g.bldMeshes.forEach((mesh) => {
-      setVisByFeature(mesh);
+    const applySolarToMesh = (mesh: THREE.Mesh) => {
       const fid = mesh.userData.featureId as string;
-      if ((fid === "POLE_BARN" || fid === "POLE_BARN_ROOF") && mesh.visible && solarActive) {
+      if (fid === "POLE_BARN" && mesh.visible && solarActive) {
         (mesh.material as THREE.MeshStandardMaterial).emissive = new THREE.Color(SEMANTIC.solar);
         (mesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.12;
-      } else if (fid === "POLE_BARN" || fid === "POLE_BARN_ROOF") {
+      } else if (fid === "POLE_BARN") {
         (mesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0;
       }
+    };
+
+    g.bldMeshes.forEach((mesh) => {
+      setVisByFeature(mesh);
+      applySolarToMesh(mesh);
     });
-    g.onshapeMeshes.forEach(setVisByFeature);
+    g.onshapeMeshes.forEach((mesh) => {
+      setVisByFeature(mesh);
+      applySolarToMesh(mesh);
+    });
     g.surfMeshes.forEach(setVisByFeature);
     g.trees.forEach((t) => {
       setVisByFeature(t);

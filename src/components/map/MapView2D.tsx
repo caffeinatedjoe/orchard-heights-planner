@@ -24,7 +24,6 @@ import {
 import {
   SCENE_FEATURE_BY_ID,
   featureVisibleInScene,
-  parityFeatureIds,
   visibleFeatureIds,
   type SceneLayerToggles,
 } from "../../data/sceneModel";
@@ -285,8 +284,7 @@ export function MapView2D({
       if (rect && rect.width === 0 && rect.height === 0 && htmlEl.tagName !== "g") continue;
       ids.add(id);
     }
-    const sorted = parityFeatureIds([...ids].sort());
-    setRenderedVisibleIds(sorted.join(","));
+    setRenderedVisibleIds([...ids].sort().join(","));
   }, []);
 
   useLayoutEffect(() => {
