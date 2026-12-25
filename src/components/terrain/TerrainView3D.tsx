@@ -541,14 +541,18 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
 
   useEffect(() => {
     const g = groupsRef.current;
+    const mount = mountRef.current;
     if (!g) return;
     const showProp = mode !== "current" && proposedHouse;
     const hideExistingHouse = showProp;
+    const poleBarnOn = layerVisibility?.polebarn !== false;
+    const pumpOn = layerVisibility?.pumphouse !== false;
+    const poleOn = layerVisibility?.pole !== false;
 
     g.bldMeshes.forEach((mesh) => {
       const role = mesh.userData.role as ReturnType<typeof buildingIndexRole>;
       let vis = true;
-      if (role === "poleitem" && mode === "current") vis = false;
+      if (role === "poleitem") vis = mode === "future" && poleBarnOn;
       if (role === "house" && hideExistingHouse) vis = false;
       if (role === "neighbor" && mode === "current") vis = true;
       mesh.visible = vis;
@@ -563,21 +567,14 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
     g.onshapeMeshes.forEach((mesh) => {
       const layer = mesh.userData.layer as string;
       if (layer === "prop") mesh.visible = showProp;
-      else if (layer === "pole") mesh.visible = mode === "current" || mode === "compare";
-      else if (layer === "pump") mesh.visible = mode !== "current";
+      else if (layer === "pole") mesh.visible = mode === "current" && poleOn;
+      else if (layer === "pump") mesh.visible = pumpOn;
     });
 
     g.trees.forEach((t) => {
       const removed = FUTURE_REMOVED_TREE_IDS.has(t.name);
       if (mode === "future" && removed) t.visible = false;
-      else if (mode === "compare" && removed) {
-        t.visible = true;
-        t.traverse((ch) => {
-          if (ch instanceof THREE.Mesh && ch.material) {
-            (ch.material as THREE.MeshStandardMaterial).opacity = 0.2;
-          }
-        });
-      } else {
+      else {
         t.visible = true;
         t.traverse((ch) => {
           if (ch instanceof THREE.Mesh && (ch.material as THREE.MeshStandardMaterial).opacity !== undefined) {
@@ -592,7 +589,18 @@ export const TerrainView3D = forwardRef<TerrainView3DHandle, TerrainView3DProps>
     g.surfMeshes.forEach((m) => {
       m.visible = drivesOn;
     });
-  }, [mode, proposedHouse, solarActive, drivesOn]);
+
+    if (mount) {
+      const visible3d: string[] = [];
+      if (g.onshapeMeshes.some((m) => m.userData.layer === "pole" && m.visible)) visible3d.push("POLE");
+      if (g.onshapeMeshes.some((m) => m.userData.layer === "pump" && m.visible)) visible3d.push("PUMP_HOUSE");
+      if (g.bldMeshes.some((m) => m.userData.role === "poleitem" && m.visible)) {
+        visible3d.push("POLE_BARN", "POLE_BARN_ROOF");
+      }
+      mount.dataset.visiblePlanFeatures = visible3d.join(",");
+      mount.dataset.propertyState = mode;
+    }
+  }, [mode, proposedHouse, solarActive, drivesOn, layerVisibility?.pole, layerVisibility?.polebarn, layerVisibility?.pumphouse]);
 
   useEffect(() => {
     const g = groupsRef.current;

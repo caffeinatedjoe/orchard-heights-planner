@@ -116,8 +116,7 @@ export function LayerTree({
           <h3>Structures</h3>
           {TOGGLE_ROWS.slice(3, 10).map(([k, label]) => {
             if (k === "pole" && propertyStateMode === "future") return null;
-            if ((k === "polebarn" || k === "pumphouse" || k === "buffer6" || k === "buffer20") && propertyStateMode === "current")
-              return null;
+            if ((k === "polebarn" || k === "buffer6" || k === "buffer20") && propertyStateMode === "current") return null;
             return (
               <label key={k} className="row-check">
                 <input type="checkbox" checked={visibility[k] !== false} onChange={(e) => onVisibility({ [k]: e.target.checked })} />

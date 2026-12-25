@@ -148,6 +148,67 @@ async function assertCoordFrame(page, label) {
   await assertCoord3D(page, label);
 }
 
+/** Plan-state visibility (2D data-visible-plan-features / 3D terrain dataset). */
+async function readVisiblePlanFeatures(page, view = "2d") {
+  return page.evaluate((v) => {
+    const el =
+      v === "3d" ? document.querySelector("[data-terrain-view]") : document.querySelector("[data-map]");
+    const raw = el?.getAttribute("data-visible-plan-features") ?? "";
+    return raw ? raw.split(",").filter(Boolean) : [];
+  }, view);
+}
+
+function assertPlanFeatureSet(ids, mode, label, view) {
+  const has = (id) => ids.includes(id);
+  const barnVisible = has("POLE_BARN") || has("POLE_BARN_ROOF");
+  if (mode === "current") {
+    if (barnVisible) throw new Error(`[${label}] ${view} current: pole barn should be hidden, got ${ids.join(",")}`);
+    if (!has("PUMP_HOUSE")) throw new Error(`[${label}] ${view} current: missing pump house`);
+    if (!has("POLE")) throw new Error(`[${label}] ${view} current: missing utility pole`);
+  } else {
+    if (!barnVisible) throw new Error(`[${label}] ${view} future: missing pole barn`);
+    if (!has("PUMP_HOUSE")) throw new Error(`[${label}] ${view} future: missing pump house`);
+    if (has("POLE")) throw new Error(`[${label}] ${view} future: utility pole should be hidden`);
+  }
+}
+
+async function assertNoCompareControl(page, label) {
+  const count = await page.locator('button:has-text("Compare")').count();
+  if (count > 0) throw new Error(`[${label}] Compare control still in UI (${count})`);
+}
+
+async function assertPlanStates2D(page, label) {
+  await assertNoCompareControl(page, label);
+  for (const mode of ["current", "future"]) {
+    await page.click(`button:has-text("${mode === "current" ? "Current" : "Future"}")`);
+    await page.waitForFunction(
+      (m) => document.querySelector("[data-map]")?.getAttribute("data-property-state") === m,
+      mode,
+      { timeout: 5000 },
+    );
+    const vbBefore = await page.getAttribute("[data-map]", "viewBox");
+    const ids = await readVisiblePlanFeatures(page, "2d");
+    assertPlanFeatureSet(ids, mode, label, "2D");
+    const vbAfter = await page.getAttribute("[data-map]", "viewBox");
+    if (vbBefore !== vbAfter) throw new Error(`[${label}] 2D viewBox changed when switching to ${mode}`);
+  }
+}
+
+async function assertPlanStates3D(page, label) {
+  await page.waitForSelector("[data-terrain-view][data-terrain-mesh='ready']", { timeout: 30000 });
+  for (const mode of ["current", "future"]) {
+    await page.click(`button:has-text("${mode === "current" ? "Current" : "Future"}")`);
+    await page.waitForFunction(
+      (m) => document.querySelector("[data-terrain-view]")?.getAttribute("data-property-state") === m,
+      mode,
+      { timeout: 5000 },
+    );
+    await page.waitForTimeout(400);
+    const ids = await readVisiblePlanFeatures(page, "3d");
+    assertPlanFeatureSet(ids, mode, label, "3D");
+  }
+}
+
 async function dragMap(page, from, to) {
   await page.mouse.move(from[0], from[1]);
   await page.mouse.down();
@@ -385,6 +446,7 @@ async function assertSelection3D(page, label) {
 }
 
 async function exerciseMobile(page, label) {
+  await assertPlanStates2D(page, `${label}-plan-2d`);
   await assertNoHudCollisions(page, `${label}-initial`);
   await assertMapUnobstructed(page, `${label}-initial`, 0.8);
   const sheet = await page.getAttribute(".app-root", "data-active-sheet");
@@ -418,6 +480,7 @@ async function exerciseMobile(page, label) {
   await page.click(".view-2d3d-pill");
   await page.waitForSelector('[data-terrain-view]', { timeout: 30000 });
   await assertTerrainReady(page, `${label}-3d`);
+  await assertPlanStates3D(page, `${label}-plan-3d`);
   await assertSelection3D(page, `${label}-select-3d`);
   await assertStudioBackdrop(page, `${label}-3d-studio`);
   await dragMap(page, [cx, cy], [cx - 50, cy - 30]);
@@ -458,6 +521,8 @@ async function exerciseMobile(page, label) {
 }
 
 async function exerciseDesktop(page, label) {
+  await assertPlanStates2D(page, `${label}-plan-2d`);
+  await assertNoCompareControl(page, `${label}-no-compare`);
   await assertSelection2D(page, `${label}-select-2d`, { touch: false });
 
   const split = page.locator('button:has-text("Split")');
@@ -474,6 +539,7 @@ async function exerciseDesktop(page, label) {
   await page.click('button:has-text("3D Terrain")');
   await page.waitForSelector("[data-terrain-view]", { timeout: 30000 });
   await assertTerrainReady(page, `${label}-3d`);
+  await assertPlanStates3D(page, `${label}-plan-3d`);
   await assertSelection3D(page, `${label}-select-3d`);
   await assertCoord3D(page, `${label}-3d-coords`);
   await assertNoHudCollisions(page, `${label}-3d`);

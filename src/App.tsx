@@ -63,8 +63,6 @@ export default function App() {
 
   const [layout, setLayout] = useState<ViewLayout>("2d");
   const [propertyStateMode, setPropertyStateMode] = useState<PropertyStateMode>("future");
-  const [swipeCompare, setSwipeCompare] = useState(false);
-  const [swipePosition, setSwipePosition] = useState(0.5);
   const [layersOpen, setLayersOpen] = useState(false);
   const [layerVisibility, setLayerVisibility] = useState<LayerVisibility>(DEFAULT_LAYERS);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -376,9 +374,6 @@ export default function App() {
           <MapView2D
             className="pane"
             propertyStateMode={propertyStateMode}
-            swipeCompare={propertyStateMode === "compare" && swipeCompare}
-            swipePosition={swipePosition}
-            onSwipePositionChange={setSwipePosition}
             layerVisibility={layerVisibility}
             selectedId={selectedId}
             onSelectId={onSelectId}
@@ -422,7 +417,6 @@ export default function App() {
                 [
                   ["current", "Current"],
                   ["future", "Future"],
-                  ["compare", "Compare"],
                 ] as const
               ).map(([m, label]) => (
                 <button key={m} type="button" className={propertyStateMode === m ? "active" : ""} onClick={() => setPropertyStateMode(m)}>
@@ -680,7 +674,6 @@ export default function App() {
                   [
                     ["current", "Current"],
                     ["future", "Future"],
-                    ["compare", "Compare"],
                   ] as const
                 ).map(([m, label]) => (
                   <button key={m} type="button" className={propertyStateMode === m ? "active" : ""} onClick={() => setPropertyStateMode(m)}>
@@ -688,11 +681,6 @@ export default function App() {
                   </button>
                 ))}
               </div>
-              {propertyStateMode === "compare" ? (
-                <button type="button" className={`pill ${swipeCompare ? "active" : ""}`} onClick={() => setSwipeCompare((v) => !v)}>
-                  2D Swipe
-                </button>
-              ) : null}
               <button type="button" className={`pill solar ${solarActive ? "active" : ""}`} onClick={toggleSolarDesktop}>
                 ☀ Solar
               </button>

@@ -1,6 +1,6 @@
 # Orchard Heights Spatial Property Planner
 
-Unified Vite + React + TypeScript + Three.js workspace for Orchard Heights: **2D plan**, **3D LiDAR terrain**, **compare diff**, **ephemeral annotation feedback**, and **solar feasibility** layers.
+Unified Vite + React + TypeScript + Three.js workspace for Orchard Heights: **2D plan**, **3D LiDAR terrain**, **Current / Future plan states**, **ephemeral annotation feedback**, and **solar feasibility** layers.
 
 ## Quick start
 
