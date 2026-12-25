@@ -6,11 +6,11 @@
   "states": {
     "current": {
       "label": "Current State",
-      "description": "Existing house, driveway, utility pole, all 144 property trees"
+      "description": "Existing house, driveway, pump house, utility pole, all property trees"
     },
     "future": {
       "label": "Future / Proposed State",
-      "description": "Pole barn, pump house, proposed house (3D), removed utility pole, cleared trees"
+      "description": "40×80 pole barn, pump house, proposed house (3D), underground power (no utility pole), cleared trees"
     }
   },
   "futureRemovedTrees": ["T-025", "T-033", "T-037", "T-041", "T-042", "T-027", "T-030", "T-034"]

@@ -1,6 +1,6 @@
 import base from "./raw/base2d.json";
 
-export type PropertyStateMode = "current" | "future" | "compare";
+export type PropertyStateMode = "current" | "future";
 export type ViewLayout = "2d" | "3d" | "split";
 
 export type MapFeature = (typeof base.features)[number];
@@ -10,6 +10,10 @@ export const PROPERTY_HEIGHT_FT = base.height_ft;
 
 /** Pole barn pad in local feet (matches prototypes). */
 export const POLE_SLAB = { x0: 210.4, x1: 250.4, y0: 637.8, y1: 717.8 };
+
+/** Plan features asserted in smoke tests (stable ids from base2d). */
+export const TRACKED_PLAN_FEATURE_IDS = ["POLE", "POLE_BARN", "POLE_BARN_ROOF", "PUMP_HOUSE"] as const;
+export type TrackedPlanFeatureId = (typeof TRACKED_PLAN_FEATURE_IDS)[number];
 
 /** Trees removed in future / proposed state. */
 export const FUTURE_REMOVED_TREE_IDS = new Set([
@@ -55,23 +59,62 @@ export function isTreeFeature(f: MapFeature): boolean {
   return f.layer === "trees" || f.layer === "neighbor_trees";
 }
 
-export function treeVisibleInMode(id: string, mode: PropertyStateMode): "show" | "hide" | "removal-marker" {
-  const removed = FUTURE_REMOVED_TREE_IDS.has(id);
-  if (mode === "current") return "show";
-  if (mode === "future") return removed ? "hide" : "show";
-  return removed ? "removal-marker" : "show";
+/** Whether a non-tree plan feature belongs to Current vs Future (trees use removal set). */
+export function featureInPlanState(f: MapFeature, state: PropertyStateMode): boolean {
+  if (isTreeFeature(f)) {
+    if (state === "current") return true;
+    return !FUTURE_REMOVED_TREE_IDS.has(f.id);
+  }
+  if (f.id === "OUTBUILDING_RED_ROOF") return state === "current";
+  switch (f.layer) {
+    case "pole":
+      return state === "current";
+    case "polebarn":
+      return state === "future";
+    case "pumphouse":
+      return true;
+    default:
+      return true;
+  }
 }
 
-export function featureVisibleInMode(
-  f: MapFeature,
-  mode: PropertyStateMode,
-  opts: { proposedHouse: boolean; poleBarn: boolean },
-): boolean {
+export function treeVisibleInMode(id: string, mode: PropertyStateMode): "show" | "hide" {
+  if (mode === "current") return "show";
+  return FUTURE_REMOVED_TREE_IDS.has(id) ? "hide" : "show";
+}
+
+export type FeatureVisibilityOpts = { proposedHouse: boolean; poleBarn: boolean };
+
+export function featureVisibleInMode(f: MapFeature, mode: PropertyStateMode, opts: FeatureVisibilityOpts): boolean {
   if (isTreeFeature(f)) return treeVisibleInMode(f.id, mode) !== "hide";
-  if (f.layer === "pole") return mode === "current";
-  if (f.layer === "polebarn" || f.layer === "pumphouse") return mode !== "current" && opts.poleBarn;
-  if (f.id === "OUTBUILDING_RED_ROOF") return mode === "current";
+  if (!featureInPlanState(f, mode)) return false;
+  if (f.layer === "polebarn" && !opts.poleBarn) return false;
   return true;
+}
+
+export type LayerGateOpts = {
+  pole?: boolean;
+  polebarn?: boolean;
+  pumphouse?: boolean;
+};
+
+/** Tracked structure ids visible for a plan state (respects layer toggles). */
+export function trackedPlanFeatureIds(
+  mode: PropertyStateMode,
+  opts: FeatureVisibilityOpts,
+  layers: LayerGateOpts = {},
+): TrackedPlanFeatureId[] {
+  const poleOn = layers.pole !== false;
+  const barnOn = layers.polebarn !== false;
+  const pumpOn = layers.pumphouse !== false;
+  return TRACKED_PLAN_FEATURE_IDS.filter((id) => {
+    const f = BASE_FEATURES.find((x) => x.id === id);
+    if (!f || !featureVisibleInMode(f, mode, opts)) return false;
+    if (f.layer === "pole" && !poleOn) return false;
+    if (f.layer === "polebarn" && !barnOn) return false;
+    if (f.layer === "pumphouse" && !pumpOn) return false;
+    return true;
+  });
 }
 
 export const BASE_FEATURES: MapFeature[] = base.features;

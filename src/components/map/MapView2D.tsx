@@ -11,7 +11,6 @@ import contours2d from "../../data/raw/contours2d.json";
 import aerialUrls from "../../data/raw/aerial.json";
 import {
   BASE_FEATURES,
-  FUTURE_REMOVED_TREE_IDS,
   POLE_SLAB,
   PROPERTY_HEIGHT_FT,
   PROPERTY_WIDTH_FT,
@@ -19,6 +18,7 @@ import {
   STRUCTURE_COLORS,
   TREE_COLORS,
   featureVisibleInMode,
+  trackedPlanFeatureIds,
   isTreeFeature,
   treeVisibleInMode,
   type MapFeature,
@@ -83,9 +83,6 @@ export type MapViewState = { cx: number; cy: number; k: number };
 
 export interface MapView2DProps {
   propertyStateMode: PropertyStateMode;
-  swipeCompare: boolean;
-  swipePosition?: number;
-  onSwipePositionChange?: (t: number) => void;
   layerVisibility: LayerVisibility;
   selectedId: string | null;
   onSelectId: (id: string | null) => void;
@@ -151,20 +148,13 @@ function featureColor(f: MapFeature): string {
 }
 
 function isFutureOnlyFeature(f: MapFeature): boolean {
-  return f.layer === "polebarn" || f.layer === "pumphouse";
-}
-
-function isCurrentOnlyFeature(f: MapFeature): boolean {
-  return f.layer === "pole" || f.id === "OUTBUILDING_RED_ROOF";
+  return f.layer === "polebarn";
 }
 
 const cloneShapes = (s: AnnotationShape[]) => JSON.parse(JSON.stringify(s)) as AnnotationShape[];
 
 export function MapView2D({
   propertyStateMode: mode,
-  swipeCompare,
-  swipePosition = 0.5,
-  onSwipePositionChange,
   layerVisibility: show,
   selectedId: sel,
   onSelectId: setSel,
@@ -210,8 +200,6 @@ export function MapView2D({
   modeRef.current = mode;
   const lastClick = useRef({ t: 0, x: 0, y: 0 });
   const finishedAt = useRef({ t: 0, x: 0, y: 0 });
-  const swipeDrag = useRef(false);
-
   const sy = useCallback((y: number) => mapToSvgY(y), []);
   const worldTransform = worldGroupTransform();
   const k = view.k;
@@ -241,7 +229,6 @@ export function MapView2D({
 
   const shapeView = useCallback(
     (s: AnnotationShape): "" | "edit" | "ghost" => {
-      if (mode === "compare") return "edit";
       if (s.state === (mode === "current" ? "current" : "proposed")) return "edit";
       if (mode === "future" && s.state === "current" && ghostCurrentAnnotations) return "ghost";
       return "";
@@ -263,18 +250,19 @@ export function MapView2D({
   const opts = useMemo(() => ({ proposedHouse, poleBarn }), [proposedHouse, poleBarn]);
 
   const baseFeatures = useMemo(() => {
-    return BASE_FEATURES.filter((f) => featureVisibleInMode(f, mode === "compare" ? "future" : mode, opts))
-      .sort((a, b) => (ORDER[a.layer] ?? (a.geom === "poly" ? 8 : 20)) - (ORDER[b.layer] ?? (b.geom === "poly" ? 8 : 20)));
+    return BASE_FEATURES.filter((f) => featureVisibleInMode(f, mode, opts)).sort(
+      (a, b) => (ORDER[a.layer] ?? (a.geom === "poly" ? 8 : 20)) - (ORDER[b.layer] ?? (b.geom === "poly" ? 8 : 20)),
+    );
   }, [mode, opts]);
 
-  const currentFeatures = useMemo(
-    () => BASE_FEATURES.filter((f) => featureVisibleInMode(f, "current", opts)).sort((a, b) => (ORDER[a.layer] ?? 8) - (ORDER[b.layer] ?? 8)),
-    [opts],
-  );
-
-  const futureFeatures = useMemo(
-    () => BASE_FEATURES.filter((f) => featureVisibleInMode(f, "future", opts)).sort((a, b) => (ORDER[a.layer] ?? 8) - (ORDER[b.layer] ?? 8)),
-    [opts],
+  const visiblePlanIds = useMemo(
+    () =>
+      trackedPlanFeatureIds(mode, opts, {
+        pole: show.pole,
+        polebarn: show.polebarn,
+        pumphouse: show.pumphouse,
+      }),
+    [mode, opts, show.pole, show.polebarn, show.pumphouse],
   );
 
   const showLayer = (layer: string): boolean => {
@@ -282,7 +270,7 @@ export function MapView2D({
     if (layer === "neighbor_trees") return layerOn(show, "neighbor_trees", false);
     if (layer === "parcels") return layerOn(show, "parcels", true);
     if (layer === "polebarn") return layerOn(show, "polebarn", true) && poleBarn;
-    if (layer === "pumphouse") return layerOn(show, "pumphouse", true) && poleBarn;
+    if (layer === "pumphouse") return layerOn(show, "pumphouse", true);
     if (layer === "pole") return layerOn(show, "pole", true);
     if (layer === "driveway" || layer === "easement" || layer === "ditch") return layerOn(show, "driveway", true);
     if (layer === "house" || layer === "garage" || layer === "outbuilding") return layerOn(show, "buildings", true);
@@ -637,24 +625,18 @@ export function MapView2D({
         })
       : null;
 
-  const renderFeature = (f: MapFeature, tone: "normal" | "current" | "future") => {
+  const renderFeature = (f: MapFeature) => {
     if (!showLayer(f.layer)) return null;
-    const treeVis = isTreeFeature(f) ? treeVisibleInMode(f.id, mode === "compare" ? "compare" : mode) : "show";
+    const treeVis = isTreeFeature(f) ? treeVisibleInMode(f.id, mode) : "show";
     if (treeVis === "hide") return null;
 
     let c = featureColor(f);
     let stroke = c;
     let fillOpacity = layerOn(show, "aerial", true) ? 0.22 : 0.35;
-    if (tone === "current") {
-      c = SEMANTIC.current;
-      stroke = SEMANTIC.current;
-      fillOpacity = 0.25;
-    } else if (tone === "future" && isFutureOnlyFeature(f)) {
+    if (mode === "future" && isFutureOnlyFeature(f)) {
       c = SEMANTIC.futureAdd;
       stroke = SEMANTIC.futureAdd;
       fillOpacity = 0.4;
-    } else if (tone === "future" && isCurrentOnlyFeature(f)) {
-      return null;
     }
 
     if (f.geom === "poly") {
@@ -706,34 +688,11 @@ export function MapView2D({
 
     const x = f.pts[0][0];
     const y = sy(f.pts[0][1]);
-    const removed = FUTURE_REMOVED_TREE_IDS.has(f.id);
-    const showRemoval =
-      (mode === "compare" || tone === "current") && removed && (mode === "compare" || tone === "current");
 
     if (f.type === "utility pole") {
-      const fade = mode === "future" || tone === "future";
-      if (fade && mode !== "compare") return null;
       return (
-        <g key={f.id} data-id={f.id} opacity={fade ? 0.5 : 1} style={{ cursor: browseMode && tool === "select" ? "grab" : tool === "select" ? "pointer" : undefined }}>
-          <rect x={x - px(6)} y={y - px(6)} width={px(12)} height={px(12)} fill="#fff" stroke={SEMANTIC.removal} strokeWidth={px(2)} strokeDasharray={fade ? `${px(3)} ${px(2)}` : undefined} />
-          {fade ? (
-            <g stroke={SEMANTIC.removal} strokeWidth={px(2)}>
-              <line x1={x - px(8)} y1={y - px(8)} x2={x + px(8)} y2={y + px(8)} />
-              <line x1={x - px(8)} y1={y + px(8)} x2={x + px(8)} y2={y - px(8)} />
-            </g>
-          ) : null}
-        </g>
-      );
-    }
-
-    if (showRemoval) {
-      return (
-        <g key={f.id} data-id={f.id} data-removed-tree={f.id} opacity={0.85}>
-          <circle cx={x} cy={y} r={px((f.large ? 5 : 3.8) + 2)} fill="none" stroke={SEMANTIC.removal} strokeWidth={px(2)} strokeDasharray={`${px(4)} ${px(3)}`} />
-          <g stroke={SEMANTIC.removal} strokeWidth={px(2)}>
-            <line x1={x - px(8)} y1={y - px(8)} x2={x + px(8)} y2={y + px(8)} />
-            <line x1={x - px(8)} y1={y + px(8)} x2={x + px(8)} y2={y - px(8)} />
-          </g>
+        <g key={f.id} data-id={f.id} style={{ cursor: browseMode && tool === "select" ? "grab" : tool === "select" ? "pointer" : undefined }}>
+          <rect x={x - px(6)} y={y - px(6)} width={px(12)} height={px(12)} fill="#fff" stroke={c} strokeWidth={px(2)} />
         </g>
       );
     }
@@ -800,7 +759,6 @@ export function MapView2D({
 
   const renderAnnotations = () => {
     if (!layerOn(show, "annotations", true)) return null;
-    const cmp = mode === "compare";
     return (
       <>
         {visibleShapes.map((s) => {
@@ -808,11 +766,7 @@ export function MapView2D({
           const ghosted = shapeView(s) === "ghost";
           const removed = s.status === "remove";
           const added = s.status === "add";
-          const dash = removed
-            ? `${px(7)} ${px(5)}`
-            : ghosted || (cmp && s.state === "current" && !added)
-              ? `${px(4)} ${px(3)}`
-              : undefined;
+          const dash = removed ? `${px(7)} ${px(5)}` : ghosted ? `${px(4)} ${px(3)}` : undefined;
           const op = ghosted ? 0.45 : removed ? 0.75 : 1;
           if (s.pin) {
             const a = s.anchors[0];
@@ -871,32 +825,15 @@ export function MapView2D({
   const measureDist =
     measurePts.length === 2 ? Math.hypot(measurePts[1][0] - measurePts[0][0], measurePts[1][1] - measurePts[0][1]) : null;
 
-  const mapBody = (featureList: MapFeature[], tone: "normal" | "current" | "future") => (
+  const mapBody = (
     <>
       {renderContours(aerialOn)}
-      {featureList.map((f) => renderFeature(f, tone))}
+      {baseFeatures.map((f) => renderFeature(f))}
       {renderBuffers()}
-      {tone !== "current" ? renderSolarFields() : null}
-      {tone !== "current" ? renderAnnotations() : null}
+      {mode !== "current" ? renderSolarFields() : null}
+      {mode !== "current" ? renderAnnotations() : null}
     </>
   );
-
-  const clipId = "oh-swipe-clip";
-  const swipePct = Math.max(0.05, Math.min(0.95, swipePosition)) * 100;
-
-  const onSwipeDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!swipeCompare || !onSwipePositionChange) return;
-    swipeDrag.current = true;
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-  const onSwipeMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!swipeDrag.current || !wrapRef.current || !onSwipePositionChange) return;
-    const r = wrapRef.current.getBoundingClientRect();
-    onSwipePositionChange(Math.max(0.05, Math.min(0.95, (e.clientX - r.left) / r.width)));
-  };
-  const onSwipeUp = () => {
-    swipeDrag.current = false;
-  };
 
   const cursorStyle = tool === "hand" || spaceDown ? "grab" : tool === "pen" || tool === "pin" || tool === "measure" ? "crosshair" : "default";
 
@@ -905,6 +842,8 @@ export function MapView2D({
       <svg
         ref={svgRef}
         data-map
+        data-visible-plan-features={visiblePlanIds.join(",")}
+        data-property-state={mode}
         width="100%"
         height="100%"
         viewBox={[view.cx - size.w / 2 / k, view.cy - size.h / 2 / k, size.w / k, size.h / k].join(" ")}
@@ -927,24 +866,7 @@ export function MapView2D({
             <image href={aerialHref} x={0} y={0} width={W_FT} height={H_FT} preserveAspectRatio="none" />
           ) : null}
 
-          {mode === "compare" && swipeCompare ? (
-            <>
-              <g opacity={0.92}>{mapBody(currentFeatures, "current")}</g>
-              <defs>
-                <clipPath id={clipId} clipPathUnits="userSpaceOnUse">
-                  <rect x={0} y={0} width={(W_FT * swipePct) / 100} height={H_FT} />
-                </clipPath>
-              </defs>
-              <g clipPath={`url(#${clipId})`}>{mapBody(futureFeatures, "future")}</g>
-            </>
-          ) : mode === "compare" ? (
-            <>
-              <g opacity={0.85}>{mapBody(currentFeatures, "current")}</g>
-              <g>{mapBody(futureFeatures, "future")}</g>
-            </>
-          ) : (
-            mapBody(baseFeatures, "normal")
-          )}
+          {mapBody}
 
           {tool === "pen" && draft.length ? (
             <path data-draft d={draftPath} fill="none" stroke={PALETTE[shapes.length % PALETTE.length]} strokeWidth={px(2.2)} pointerEvents="none" />
@@ -1019,28 +941,6 @@ export function MapView2D({
           ) : null}
         </g>
       </svg>
-
-      {mode === "compare" && swipeCompare ? (
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          onPointerDown={onSwipeDown}
-          onPointerMove={onSwipeMove}
-          onPointerUp={onSwipeUp}
-          style={{
-            position: "absolute",
-            top: 0,
-            bottom: 0,
-            left: `${swipePct}%`,
-            width: 4,
-            marginLeft: -2,
-            cursor: "col-resize",
-            background: "linear-gradient(90deg, transparent, #fff, transparent)",
-            boxShadow: "0 0 8px rgba(0,0,0,0.45)",
-            zIndex: 2,
-          }}
-        />
-      ) : null}
     </div>
   );
 }
